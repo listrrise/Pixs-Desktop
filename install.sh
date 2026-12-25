@@ -35,7 +35,7 @@ python3 bridge.py --self-test
 mkdir -p "$DEST/assets" "$DEST/src" "$DEST/target/release" "$BIN"
 if [[ "$(realpath "$DEST")" != "$ROOT" ]]; then
   install -m 755 pixs "$DEST/pixs"
-  install -m 644 bridge.py kde_portal.py wizard.py Cargo.toml Cargo.lock README.md README-hyprland-1.3.md "$DEST/"
+  install -m 644 bridge.py kde_portal.py wizard.py Cargo.toml Cargo.lock README.md CHANGELOG.md "$DEST/"
   if [[ -f .bundled-native ]]; then install -m 644 .bundled-native "$DEST/"; else rm -f "$DEST/.bundled-native"; fi
   install -m 644 src/main.rs src/model.rs src/settings.rs src/gaze.rs "$DEST/src/"
   install -m 644 assets/pixs.png "$DEST/assets/pixs.png"

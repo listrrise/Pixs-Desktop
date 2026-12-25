@@ -9,7 +9,7 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/Pixs.AppDir"
 mkdir -p "$app/usr/share/pixs/target/release" "$app/usr/share/pixs/assets" "$app/usr/share/pixs/src"
 root="$app/usr/share/pixs"
-cp pixs install.sh launch.sh bridge.py kde_portal.py wizard.py Cargo.toml Cargo.lock README.md README-hyprland-1.3.md "$root/"
+cp pixs install.sh launch.sh bridge.py kde_portal.py wizard.py Cargo.toml Cargo.lock README.md CHANGELOG.md "$root/"
 cp src/*.rs "$root/src/"
 cp assets/pixs.png "$root/assets/"
 cp target/release/pixs-ui "$root/target/release/"
