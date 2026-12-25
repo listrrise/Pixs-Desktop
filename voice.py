@@ -19,13 +19,14 @@ import tempfile
 import threading
 import time
 import wave
+import voice_chat
 
 RATE = 16000
 FRAME = 3200  # 100 ms of signed 16-bit mono PCM
 MAX_FRAMES = 150
 SILENCE = 8
 
-RELEASE = "1.4.7"
+RELEASE = "1.4.8"
 MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin"
 MODEL_SHA = "465707469ff3a37a2b9b8d8f89f2f99de7299dac"
 
@@ -208,6 +209,7 @@ def record():
     work = queue.Queue(maxsize=2)
     capture = None
     worker = None
+    link = None
     def watch_parent():
         # Closing the parent's pipe stops capture even if the UI crashes.
         try:
@@ -220,11 +222,15 @@ def record():
     try:
         cli, recorder, model = prepare(stop,lambda msg:emit("SETUP",msg))
         if stop.is_set(): return
+        if os.environ.get("PIXS_VOICE_CHATGPT")=="1":
+            try:link=voice_chat.Link(stop,emit)
+            except (OSError,RuntimeError) as e:emit("NOTICE",str(e))
         capture = subprocess.Popen(recorder,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
         def recognize():
             while not stop.is_set():
                 try: pcm=work.get(timeout=.1)
                 except queue.Empty: continue
+                if link and link.busy():continue
                 try:
                     runtime = os.environ.get("XDG_RUNTIME_DIR")
                     # Private temporary files, deleted after inference.
@@ -240,7 +246,13 @@ def record():
                             if stop.is_set(): return
                             if p.poll()!=0: raise RuntimeError("Whisper не смог распознать речь")
                             value=" ".join(prefix.with_suffix(".txt").read_text(encoding="utf-8").split())[:600].encode("utf-8")[:1200].decode("utf-8","ignore")
-                            if value and not stop.is_set(): emit("TEXT",value)
+                            if value and not stop.is_set():
+                                if link and link.busy():continue
+                                if link and link.request(value):
+                                    while True:
+                                        try:work.get_nowait()
+                                        except queue.Empty:break
+                                else:emit("TEXT",value)
                         finally: terminate(p)
                 except Exception as e:
                     if not stop.is_set(): emit("ERROR",str(e)[:250])
@@ -264,6 +276,8 @@ def record():
                 emit("LISTENING");first=False
             buffer.extend(data)
             while len(buffer)>=FRAME:
+                if link and link.busy():
+                    segmenter=Segmenter();del buffer[:FRAME];continue
                 piece=segmenter.feed(bytes(buffer[:FRAME]));del buffer[:FRAME]
                 if piece:
                     try: work.put_nowait(piece)
@@ -272,6 +286,7 @@ def record():
         if not stop.is_set(): emit("ERROR",str(e)[:250])
     finally:
         stop.set()
+        if link:link.close()
         terminate(capture)
         if worker: worker.join()
 

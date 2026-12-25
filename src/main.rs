@@ -790,6 +790,7 @@ extern "C" fn tick(data:P)->B{
         }}
         if st.quitting{st.voice.stop();g_main_loop_quit(st.main);return 0}
         if st.ready&&st.voice.tick(st.prefs.voice_input){changed=true;}
+        if let Some(answer)=st.voice.answer.take(){st.open_reply(answer,5,now);changed=true;}
         if !st.reply.is_empty() && st.closing.is_none() && now>=st.close_at{st.closing=Some(now);changed=true;}
         if let Some(t)=st.closing{if now.duration_since(t).as_secs_f64()*st.speed()>=CLOSE{st.reply.clear();st.closing=None;changed=true;}}
         if st.cursor.is_some() && now>=st.cursor_until{st.cursor=None;changed=true}
