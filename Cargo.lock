@@ -4,4 +4,4 @@ version = 3
 
 [[package]]
 name = "pixs-ui"
-version = "1.4.2"
+version = "1.4.3"

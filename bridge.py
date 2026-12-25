@@ -462,7 +462,7 @@ def start(minutes, local=False):
                 return "ERROR: session expired or stopped."
             op = obj["op"]
             if op == "status":
-                return f"OK: active; x={position[0]} y={position[1]}; overlay=pixs-rust-1.4.2; mode={'local' if local else 'chatgpt'}; pid={os.getpid()}; local-preferences=true; animation-tests=true."
+                return f"OK: active; x={position[0]} y={position[1]}; overlay=pixs-rust-1.4.3; mode={'local' if local else 'chatgpt'}; pid={os.getpid()}; local-preferences=true; animation-tests=true."
             if op == "test":
                 # Separate from ACTION_LABELS; no position change, wlrctl, wtype,
                 # screenshot, task counting or automatic completion notification.
@@ -540,7 +540,17 @@ def start(minutes, local=False):
             if kde:
                 os.environ["GDK_BACKEND"]="wayland"
                 from kde_portal import Portal
-                portal=Portal()
+                try:
+                    portal=Portal()
+                except Exception as error:
+                    try:
+                        from gi.repository import Gtk
+                        dialog=Gtk.MessageDialog(message_type=Gtk.MessageType.ERROR,buttons=Gtk.ButtonsType.CLOSE,
+                            text="Пикс не смог подключиться к KDE")
+                        dialog.format_secondary_text(str(error))
+                        dialog.run();dialog.destroy()
+                    except Exception:pass
+                    raise
                 env.update(PIXS_WIDTH=str(portal.width),PIXS_HEIGHT=str(portal.height),PIXS_BACKEND="portal")
             def sample_background():
                 if not portal: return background_sample()
@@ -596,7 +606,7 @@ def start(minutes, local=False):
                             pending=proposal
                             local_event("CHAT_PENDING",json.dumps(proposal,ensure_ascii=False))
                         else:finish_local(reply)
-                try: packet=chat_sock.recv(4096).decode("utf-8")
+                try: packet=chat_sock.recv(8192).decode("utf-8")
                 except BlockingIOError:return
                 except (UnicodeError,OSError):return
                 command,_,data=packet.partition(" ")

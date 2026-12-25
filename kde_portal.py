@@ -2,13 +2,26 @@
 import os
 import time
 import uuid
+from xml.etree import ElementTree
 from gi.repository import Gio, GLib
 
 BUS = "org.freedesktop.portal.Desktop"
 PATH = "/org/freedesktop/portal/desktop"
-REMOTE = BUS + ".RemoteDesktop"
-CAST = BUS + ".ScreenCast"
+REMOTE = "org.freedesktop.portal.RemoteDesktop"
+CAST = "org.freedesktop.portal.ScreenCast"
+REQUEST = "org.freedesktop.portal.Request"
+SESSION = "org.freedesktop.portal.Session"
 V = GLib.Variant
+
+def require_interfaces(bus):
+    result=bus.call_sync(BUS,PATH,"org.freedesktop.DBus.Introspectable","Introspect",
+                None,GLib.VariantType.new("(s)"),Gio.DBusCallFlags.NONE,5000,None)
+    root=ElementTree.fromstring(result.unpack()[0])
+    names={item.get("name") for item in root.findall("interface")}
+    missing={REMOTE,CAST}-names
+    if missing:
+        raise RuntimeError("В KDE недоступны интерфейсы портала: "+", ".join(sorted(missing))+
+                           ". Проверьте Plasma Wayland и настройку xdg-desktop-portal-kde. Управление не запущено.")
 
 class Portal:
     def __init__(self):
@@ -34,10 +47,11 @@ class Portal:
         self.closed = False
         self.sub = None
         try:
+            require_interfaces(self.bus)
             result = self.request(REMOTE, "CreateSession", "(a{sv})", [],
                                   {"session_handle_token": V("s", "pixs_" + uuid.uuid4().hex)})
             self.session = result["session_handle"]
-            self.sub = self.bus.signal_subscribe(BUS, BUS+".Session","Closed",self.session,None,
+            self.sub = self.bus.signal_subscribe(BUS, SESSION,"Closed",self.session,None,
                          Gio.DBusSignalFlags.NONE,self._closed)
             self.request(REMOTE, "SelectDevices", "(oa{sv})", [self.session], {"types":V("u",3)})
             self.request(CAST, "SelectSources", "(oa{sv})", [self.session],
@@ -67,7 +81,7 @@ class Portal:
         def response(_bus,_sender,_path,_iface,_sig,params,*_):
             results.append(params.unpack())
             loop.quit()
-        sub=self.bus.signal_subscribe(BUS,BUS+".Request","Response",predicted,None,
+        sub=self.bus.signal_subscribe(BUS,REQUEST,"Response",predicted,None,
                                      Gio.DBusSignalFlags.NONE,response)
         timeout=None
         request_path=predicted
@@ -89,7 +103,7 @@ class Portal:
             if timeout is not None: GLib.source_remove(timeout)
             self.bus.signal_unsubscribe(sub)
             if not results:
-                try: self.bus.call_sync(BUS,request_path,BUS+".Request","Close",None,None,Gio.DBusCallFlags.NONE,1000,None)
+                try: self.bus.call_sync(BUS,request_path,REQUEST,"Close",None,None,Gio.DBusCallFlags.NONE,1000,None)
                 except GLib.Error: pass
 
     def alive(self):
@@ -178,6 +192,6 @@ class Portal:
         if self.sub is not None:
             self.bus.signal_unsubscribe(self.sub); self.sub=None
         if self.session:
-            try: self.bus.call_sync(BUS,self.session,BUS+".Session","Close",None,None,Gio.DBusCallFlags.NONE,2000,None)
+            try: self.bus.call_sync(BUS,self.session,SESSION,"Close",None,None,Gio.DBusCallFlags.NONE,2000,None)
             except GLib.Error: pass
             self.session=None

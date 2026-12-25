@@ -5,6 +5,52 @@ import tempfile
 from PIL import Image
 import local_ai, wallpaper
 
+class TestKdePortal(unittest.TestCase):
+    def setUp(self):
+        try:
+            import kde_portal
+        except ModuleNotFoundError as e:
+            self.skipTest("PyGObject unavailable: "+str(e))
+        self.k=kde_portal
+    def test_api_identifiers(self):
+        from unittest.mock import Mock
+        k=self.k
+        self.assertEqual(k.BUS,"org.freedesktop.portal.Desktop")
+        self.assertEqual(k.REMOTE,"org.freedesktop.portal.RemoteDesktop")
+        self.assertEqual(k.CAST,"org.freedesktop.portal.ScreenCast")
+        self.assertEqual(k.REQUEST,"org.freedesktop.portal.Request")
+        self.assertEqual(k.SESSION,"org.freedesktop.portal.Session")
+        bus=Mock()
+        xml='<node><interface name="'+k.REMOTE+'"/><interface name="'+k.CAST+'"/></node>'
+        bus.call_sync.return_value=k.V("(s)",(xml,))
+        k.require_interfaces(bus)
+        args=bus.call_sync.call_args.args
+        self.assertEqual(args[:4],(k.BUS,k.PATH,"org.freedesktop.DBus.Introspectable","Introspect"))
+        bus.call_sync.return_value=k.V("(s)",("<node/>",))
+        with self.assertRaises(RuntimeError):k.require_interfaces(bus)
+    def test_request_and_close(self):
+        from unittest.mock import Mock
+        k=self.k
+        portal=k.Portal.__new__(k.Portal);portal.bus=Mock();portal.bus.get_unique_name.return_value=":1.9"
+        def subscribe(bus,iface,signal,path,*args):
+            self.assertEqual((bus,iface,signal),(k.BUS,k.REQUEST,"Response"))
+            self.assertIn("/request/1_9/pixs_",path);portal.callback=args[-1];return 1
+        portal.bus.signal_subscribe.side_effect=subscribe
+        def call(bus,path,iface,method,params,*args):
+            self.assertEqual((bus,path,iface,method),(k.BUS,k.PATH,k.REMOTE,"CreateSession"))
+            token=params.unpack()[0]["handle_token"]
+            request=k.PATH+"/request/1_9/"+token
+            portal.callback(None,None,request,k.REQUEST,"Response",k.V("(ua{sv})",(0,{"session_handle":k.V("s",k.PATH+"/session/1_9/test")})))
+            return k.V("(o)",(request,))
+        portal.bus.call_sync.side_effect=call
+        result=portal.request(k.REMOTE,"CreateSession","(a{sv})",[],{})
+        self.assertIn("session_handle",result)
+        portal.session=result["session_handle"];portal.sub=1;portal.closed=False
+        portal.bus.call_sync.side_effect=None
+        portal.close()
+        self.assertEqual(portal.bus.call_sync.call_args.args[:4],(k.BUS,result["session_handle"],k.SESSION,"Close"))
+        self.assertTrue(portal.closed)
+
 class TestLocalAI(unittest.TestCase):
     def test_discovery(self):
         def fake(port,path,**kw):
