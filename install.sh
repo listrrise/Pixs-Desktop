@@ -40,6 +40,11 @@ if [[ "$(realpath "$DEST")" != "$ROOT" ]]; then
   install -m 644 src/main.rs src/model.rs src/settings.rs src/gaze.rs src/theme.rs src/voice.rs "$DEST/src/"
   install -m 644 assets/pixs.png "$DEST/assets/pixs.png"
   install -m 755 target/release/pixs-ui "$DEST/target/release/pixs-ui"
+  if [[ -x voice-bin/whisper-cli ]]; then
+    mkdir -p "$DEST/voice-bin"
+    install -m 755 voice-bin/whisper-cli "$DEST/voice-bin/"
+    install -m 644 voice-bin/LICENSE "$DEST/voice-bin/"
+  fi
 fi
 # Do not replace an unrelated existing executable.
 if [[ -e "$BIN/pixs" || -L "$BIN/pixs" ]]; then

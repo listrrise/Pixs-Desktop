@@ -1,4 +1,7 @@
 import os
+import hashlib
+import io
+import threading
 from pathlib import Path
 import struct
 import subprocess
@@ -32,6 +35,44 @@ class VoiceTest(unittest.TestCase):
     def test_missing_model(self):
         with patch.object(voice,"model_path",return_value=Path("/nonexistent/pixs-model")),patch.object(voice.shutil,"which",return_value="/bin/false"):
             with self.assertRaises(RuntimeError):voice.dependencies()
+    def test_download_verified_and_atomic(self):
+        class Response(io.BytesIO):
+            headers={"Content-Length":"5"}
+        with tempfile.TemporaryDirectory() as tmp:
+            dst=Path(tmp)/"asset"
+            with patch.object(voice.urllib.request,"urlopen",return_value=Response(b"hello")):
+                voice.download("https://example.invalid",dst,hashlib.sha256(b"hello").hexdigest(),"sha256",10,threading.Event(),lambda _:None,"test",5)
+            self.assertEqual(dst.read_bytes(),b"hello")
+            with patch.object(voice.urllib.request,"urlopen",return_value=Response(b"wrong")):
+                with self.assertRaises(RuntimeError):
+                    voice.download("https://example.invalid",dst,hashlib.sha256(b"hello").hexdigest(),"sha256",10,threading.Event(),lambda _:None,"test",5)
+            self.assertEqual(dst.read_bytes(),b"hello")
+            self.assertEqual(list(Path(tmp).iterdir()),[dst])
+
+    def test_download_cancelled(self):
+        class Response(io.BytesIO):
+            headers={"Content-Length":"5"}
+        stop=threading.Event()
+        with tempfile.TemporaryDirectory() as tmp:
+            dst=Path(tmp)/"asset"
+            with patch.object(voice.urllib.request,"urlopen",return_value=Response(b"hello")):
+                with self.assertRaises(voice.Cancelled):
+                    voice.download("https://example.invalid",dst,hashlib.sha256(b"hello").hexdigest(),"sha256",10,stop,lambda _:stop.set(),"test",5)
+            self.assertFalse(dst.exists())
+            self.assertEqual(list(Path(tmp).iterdir()),[])
+
+    def test_prepare_cached_no_download(self):
+        with patch.object(voice,"find_cli",return_value="/bin/false"),patch.object(voice,"model_path",return_value=Path("/bin/false")),patch.object(voice,"recorder_command",return_value=["fake"]),patch.object(voice.urllib.request,"urlopen") as network:
+            self.assertEqual(voice.prepare(threading.Event(),lambda _:None),("/bin/false",["fake"],Path("/bin/false")))
+            network.assert_not_called()
+
+    def test_recorder_fallback(self):
+        with patch.object(voice.shutil,"which",side_effect=lambda name: "/usr/bin/pw-record" if name=="pw-record" else None):
+            args=voice.recorder_command()
+            self.assertEqual(args[0],"/usr/bin/pw-record")
+            self.assertIn("--raw",args)
+            self.assertEqual(args[-1],"-")
+
     def test_parent_eof_stops_recording(self):
         # Fake recorder emits silence until stopped; no real microphone.
         with tempfile.TemporaryDirectory() as tmp:

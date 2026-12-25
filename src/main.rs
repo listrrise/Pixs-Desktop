@@ -368,7 +368,7 @@ unsafe fn menu(c:P,st:&State,right:f64,top:f64,now:Instant){
             toggle(c,left+44.,top+286.,st.prefs.voice_input,a,st.prefs);
             rounded(c,left+20.,top+318.,80.,29.,9.);color(c,tint(st.prefs,0.10,0.34,a));cairo_fill(c);
             label(c,if voice_page{"Назад"}else{"Диктовка"},11.,left+27.,top+326.,a);
-            if st.voice.active(){dot(c,left+60.,top+359.,3.5,[1.,0.24,0.34,a]);}
+            if st.voice.active(){dot(c,left+60.,top+359.,3.5,[st.voice.indicator()[0],st.voice.indicator()[1],st.voice.indicator()[2],a]);}
         }
         if let Some(ch)=st.chat.as_ref(){
             if st.edit_anchor.is_none()&&!voice_page{
@@ -467,7 +467,7 @@ unsafe fn menu(c:P,st:&State,right:f64,top:f64,now:Instant){
     let cx=(right-size/2.)*(1.-e)+(left+60.)*e;
     let cy=top+(size*0.53)*(1.-e)+198.*e;
     model::draw(c,cx,cy,size*0.321*(1.-e)+33.9*e,st.pose(now),st.prefs);
-    if st.voice.active(){dot(c,right-7.,top+7.,3.3,[1.,0.24,0.34,1.]);}
+    if st.voice.active(){dot(c,right-7.,top+7.,3.3,st.voice.indicator());}
     cairo_restore(c);
 }
 extern "C" fn draw(_:P,c:P,w:c_int,h:c_int,data:P){
@@ -523,7 +523,7 @@ extern "C" fn draw(_:P,c:P,w:c_int,h:c_int,data:P){
             }else{
                 panel(c,pill_x,top,st.width,sz,sz/2.,st.prefs);
                 model::draw(c,cx,top+sz*0.53,sz*0.321,st.pose(now),st.prefs);
-                if st.voice.active(){dot(c,cx+sz/2.-6.,top+6.,3.3,[1.,0.24,0.34,1.]);}
+                if st.voice.active(){dot(c,cx+sz/2.-6.,top+6.,3.3,st.voice.indicator());}
                 if st.width>sz+11.{
                     let tx=if leftward{pill_x+9.}else{ix+sz+5.};
                     cairo_save(c);rounded(c,tx,top+2.,(st.width-sz-11.).max(1.),sz-4.,5.);cairo_clip(c);
@@ -619,7 +619,7 @@ extern "C" fn small_draw(widget:P,c:P,data:P)->B{unsafe{
     if gtk_widget_get_allocated_width(widget)<MENU_W{
         let sz=st.prefs.size() as f64;panel(c,0.,0.,sz,sz,sz/2.,st.prefs);
         model::draw(c,sz/2.,sz*0.53,sz*0.321,st.pose(now),st.prefs);
-        if st.voice.active(){dot(c,sz-6.,6.,3.3,[1.,0.24,0.34,1.]);}
+        if st.voice.active(){dot(c,sz-6.,6.,3.3,st.voice.indicator());}
     }else{
         menu(c,st,MENU_W as f64,0.,now);
         if st.chat.is_some(){return 0}

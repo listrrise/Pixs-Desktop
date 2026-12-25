@@ -7,6 +7,7 @@ pub struct Voice {
 impl Voice {
     pub fn new()->Self{Self{child:None,rx:None,page:false,status:"Выключено".into(),draft:String::new(),listening:false,failed:false,stopping:false}}
     pub fn active(&self)->bool{self.child.is_some()}
+    pub fn indicator(&self)->[f64;4]{if self.listening{[1.,0.24,0.34,1.]}else{[1.,0.68,0.18,1.]}}
     pub fn start(&mut self){
         if self.child.is_some(){return}
         self.failed=false;self.listening=false;self.stopping=false;
@@ -39,7 +40,7 @@ impl Voice {
                     match kind{
                         "TEXT"=>{let combined=if self.draft.is_empty(){s}else{format!("{} {}",self.draft,s)};self.draft=combined.chars().rev().take(600).collect::<Vec<_>>().into_iter().rev().collect();self.status="Слушаю…".into();}
                         "ERROR"=>self.error(&s),
-                        "NOTICE"=>self.status=s,
+                        "NOTICE"|"SETUP"=>self.status=s,
                         _=>{}
                     }
                 }

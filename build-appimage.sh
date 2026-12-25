@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 command -v appimagetool >/dev/null || { echo "Install official appimagetool first (see README)."; exit 1; }
 cargo build --release --locked --offline
+[[ -x voice-bin/whisper-cli ]] || ./build-whisper.sh
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Pixs.AppDir"
@@ -12,6 +13,7 @@ root="$app/usr/share/pixs"
 cp pixs install.sh launch.sh bridge.py kde_portal.py wizard.py local_ai.py wallpaper.py voice.py test_voice.py test_local_ai.py Cargo.toml Cargo.lock README.md CHANGELOG.md "$root/"
 cp src/*.rs "$root/src/"
 cp assets/pixs.png "$root/assets/"
+cp -r voice-bin "$root/"
 cp target/release/pixs-ui "$root/target/release/"
 touch "$root/.bundled-native"
 cat > "$app/AppRun" <<'APP'
@@ -31,4 +33,4 @@ Categories=Utility;
 Terminal=true
 DESKTOP
 cp assets/pixs.png "$app/pixs.png"
-ARCH="$(uname -m)" appimagetool "$app" "Pixs-Desktop-1.4.6-$(uname -m).AppImage"
+ARCH="$(uname -m)" appimagetool "$app" "Pixs-Desktop-1.4.7-$(uname -m).AppImage"

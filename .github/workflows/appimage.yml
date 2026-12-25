@@ -14,7 +14,7 @@ jobs:
       - name: Native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y rustc cargo pkg-config libgtk-3-dev libgtk-layer-shell-dev libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev python3-pil python3-gi curl
+          sudo apt-get install -y rustc cargo pkg-config libgtk-3-dev libgtk-layer-shell-dev libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev python3-pil python3-gi curl cmake g++
       - name: Validate source
         run: |
           cargo test --offline --locked
@@ -39,7 +39,7 @@ jobs:
   release:
     name: Publish preview to GitHub Releases
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish Pixs Desktop 1.4.6 Preview AppImage'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish Pixs Desktop 1.4.7 Preview AppImage'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -53,11 +53,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          asset=release/Pixs-Desktop-1.4.6-x86_64.AppImage
+          asset=release/Pixs-Desktop-1.4.7-x86_64.AppImage
           test -s "$asset"
-          gh release create v1.4.6-preview "$asset" \
+          gh release create v1.4.7-preview "$asset" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --prerelease \
-            --title "Pixs Desktop 1.4.6 Preview" \
-            --notes "Постоянная локальная диктовка Whisper, переключатель микрофона, индикатор записи и черновик речи. Голосовые зависимости опциональны: см. README. Для запуска AppImage необходимы системные зависимости из README. Реальная работа Wayland и KDE требует проверки."
+            --title "Pixs Desktop 1.4.7 Preview" \
+            --notes "Автоматическая подготовка Whisper и загрузка модели при первом включении микрофона. Whisper включён в AppImage. Для запуска AppImage необходимы системные зависимости из README. Реальная работа Wayland и KDE требует проверки."

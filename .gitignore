@@ -7,3 +7,5 @@
 .venv/
 identity.json
 config.yaml
+
+/voice-bin/
