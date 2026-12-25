@@ -14,11 +14,14 @@ action.onClicked.addListener(async tab=>{
   if(!tab.url||new URL(tab.url).origin!=="https://chatgpt.com"){badge("!");return;}
   try{
     await api.tabs.sendMessage(tab.id,{op:"connect"});
-    linked=tab.id;const p=api.runtime.connectNative("org.pixs.voice");port=p;badge("ON");
+    linked=tab.id;const p=api.runtime.connectNative("org.pixs.voice");port=p;badge("…");
     p.onMessage.addListener(msg=>{
       if(p!==port)return;
+      if(msg.op==="connected"){badge("ON");return;}
       if(msg.op==="error"&&!msg.id){badge("!");api.tabs.sendMessage(linked,{op:"notice",text:msg.message}).catch(()=>{});return;}
-      if(msg.op==="ask")api.tabs.sendMessage(linked,msg).catch(()=>disconnect());
+      if(msg.op==="ask")api.tabs.sendMessage(linked,msg).then(reply=>{
+        if(!reply?.ok&&p===port)p.postMessage({op:"error",id:msg.id,message:reply?.message||"Вкладка не приняла запрос"});
+      }).catch(()=>{if(p===port)p.postMessage({op:"error",id:msg.id,message:"Обнови вкладку и подключи Pixs снова"});});
     });
     p.onDisconnect.addListener(()=>{if(p===port)disconnect();});
   }catch{disconnect();badge("!");}

@@ -26,7 +26,7 @@ FRAME = 3200  # 100 ms of signed 16-bit mono PCM
 MAX_FRAMES = 150
 SILENCE = 8
 
-RELEASE = "1.4.8"
+RELEASE = "1.4.9"
 MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin"
 MODEL_SHA = "465707469ff3a37a2b9b8d8f89f2f99de7299dac"
 
@@ -45,7 +45,7 @@ def find_cli():
         resolved=shutil.which(override)
         if not executable(resolved): raise RuntimeError("PIXS_WHISPER_CLI: файл не найден или не исполняется")
         return resolved
-    for p in (Path(__file__).resolve().parent/"voice-bin/whisper-cli",data_root()/"voice-bin/whisper-cli",data_root()/"voice"/RELEASE/"whisper-cli",shutil.which("whisper-cli")):
+    for p in (Path(__file__).resolve().parent/"voice-bin/whisper-cli",data_root()/"voice-bin/whisper-cli",data_root()/"voice"/RELEASE/"whisper-cli",data_root()/"voice"/"1.4.8"/"whisper-cli",shutil.which("whisper-cli")):
         if executable(p): return str(p)
     return None
 
@@ -213,7 +213,18 @@ def record():
     def watch_parent():
         # Closing the parent's pipe stops capture even if the UI crashes.
         try:
-            sys.stdin.buffer.read(1)
+            for raw in sys.stdin.buffer:
+                if raw.strip() in (b"STOP",b"X"):break
+                if len(raw)>5000:continue
+                command=raw.decode("ascii","ignore").strip()
+                if command.startswith("MODE "):
+                    if link:link.mode(command=="MODE AUTO")
+                    else:emit("NOTICE","Подключи микрофон и вкладку ChatGPT")
+                elif command.startswith("SEND "):
+                    try:text=bytes.fromhex(command[5:]).decode("utf-8")
+                    except ValueError:continue
+                    if link:link.request(text,manual=True)
+                    else:emit("NOTICE","ChatGPT не подключён. Черновик сохранён")
         finally:
             stop.set()
     threading.Thread(target=watch_parent, daemon=True).start()

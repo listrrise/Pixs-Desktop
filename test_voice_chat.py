@@ -17,7 +17,7 @@ class TestVoiceChat(unittest.TestCase):
         self.assertEqual(voice_chat.wake("Пикс!"),"")
     def test_link_protocol_without_socket(self):
         link=voice_chat.Link.__new__(voice_chat.Link)
-        link.lock=threading.Lock();link.client=Mock();link.pending=None;link.phase="";link.cooldown=0;link.deadline=0
+        link.lock=threading.Lock();link.client=Mock();link.pending=None;link.phase="";link.auto=False;link.cooldown=0;link.deadline=0
         events=[];link.emit=lambda *args:events.append(args)
         self.assertFalse(link.request("фоновые разговоры"))
         self.assertTrue(link.request("Пикс, привет"))
@@ -30,6 +30,22 @@ class TestVoiceChat(unittest.TestCase):
         link.incoming({"id":msg["id"],"op":"finished"})
         self.assertIn(("ANSWER","Привет!"),events)
         self.assertEqual(link.client.sendall.call_count,1)
+
+    def test_manual_and_direct_mode(self):
+        link=voice_chat.Link.__new__(voice_chat.Link)
+        link.lock=threading.Lock();link.client=Mock();link.pending=None;link.phase="";link.auto=False;link.cooldown=0;link.deadline=0
+        events=[];link.emit=lambda *args:events.append(args)
+        self.assertFalse(link.request("обычная фраза"))
+        self.assertTrue(link.request("черновик",manual=True))
+        self.assertEqual(json.loads(link.client.sendall.call_args.args[0])["text"],"черновик")
+        link.pending=None;link.cooldown=0
+        link.mode(True)
+        self.assertTrue(link.request("привет"))
+        self.assertEqual(json.loads(link.client.sendall.call_args.args[0])["text"],"привет")
+        link.pending=None;link.client=None
+        link.mode(True)
+        self.assertFalse(link.auto)
+        self.assertFalse(link.request("не отправлять"))
 
     def test_link(self):
         events=[];stop=threading.Event()
@@ -44,8 +60,9 @@ class TestVoiceChat(unittest.TestCase):
                     time.sleep(.01)
                 self.assertFalse(link.request("привет"))
                 self.assertTrue(link.request("Пикс, привет"))
-                line=sock.makefile("rb").readline()
-                msg=json.loads(line)
+                reader=sock.makefile("rb")
+                self.assertEqual(json.loads(reader.readline())["op"],"connected")
+                msg=json.loads(reader.readline())
                 self.assertEqual(msg["text"],"привет")
                 self.assertTrue(link.busy())
                 self.assertTrue(link.request("Пикс, другой запрос"))

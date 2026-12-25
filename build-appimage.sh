@@ -33,4 +33,4 @@ Categories=Utility;
 Terminal=true
 DESKTOP
 cp assets/pixs.png "$app/pixs.png"
-ARCH="$(uname -m)" appimagetool "$app" "Pixs-Desktop-1.4.8-$(uname -m).AppImage"
+ARCH="$(uname -m)" appimagetool "$app" "Pixs-Desktop-1.4.9-$(uname -m).AppImage"

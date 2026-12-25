@@ -462,7 +462,7 @@ def start(minutes, local=False):
                 return "ERROR: session expired or stopped."
             op = obj["op"]
             if op == "status":
-                return f"OK: active; x={position[0]} y={position[1]}; overlay=pixs-rust-1.4.8; mode={'local' if local else 'chatgpt'}; pid={os.getpid()}; local-preferences=true; animation-tests=true."
+                return f"OK: active; x={position[0]} y={position[1]}; overlay=pixs-rust-1.4.9; mode={'local' if local else 'chatgpt'}; pid={os.getpid()}; local-preferences=true; animation-tests=true."
             if op == "test":
                 # Separate from ACTION_LABELS; no position change, wlrctl, wtype,
                 # screenshot, task counting or automatic completion notification.

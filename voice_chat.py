@@ -32,7 +32,7 @@ def encode(obj):
 class Link:
     def __init__(self,stop,emit):
         self.stop=stop;self.emit=emit;self.lock=threading.Lock()
-        self.client=None;self.pending=None;self.phase="";self.deadline=0.;self.cooldown=0.
+        self.client=None;self.pending=None;self.phase="";self.auto=False;self.deadline=0.;self.cooldown=0.
         self.server=None;self.thread=None;self.path=socket_path()
         self.server=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
         try:
@@ -62,19 +62,32 @@ class Link:
                 self.emit("NOTICE","Ожидание ответа ChatGPT истекло")
             return bool(self.pending) or time.monotonic()<self.cooldown
 
-    def request(self,text):
-        prompt=wake(text)
-        if prompt is None:return False
+    def mode(self,auto):
         with self.lock:
+            self.auto=bool(auto and self.client)
+            self.emit("MODE","auto" if self.auto else "wake")
+            self.emit("NOTICE","Автоотправка включена: любая фраза отправляется" if self.auto else ("Скажи «Пикс, …»" if self.client else "Подключи вкладку ChatGPT через расширение Pixs"))
+
+    def request(self,text,manual=False):
+        with self.lock:
+            prompt=text.strip() if manual else wake(text)
+            if not manual and self.auto and prompt is None:prompt=text.strip()
             if not self.client:
-                self.emit("NOTICE","Подключи вкладку ChatGPT через расширение Pixs")
+                self.emit("NOTICE","ChatGPT не подключён. Текст в черновике")
+                return False
+            if prompt is None:
+                self.emit("NOTICE","Черновик: скажи «Пикс, …» или нажми «Отправить»")
                 return False
             if not prompt:
                 self.emit("NOTICE","Скажи: Пикс, и свою просьбу");return True
-            if self.pending or time.monotonic()<self.cooldown:return True
+            if self.pending or time.monotonic()<self.cooldown:
+                self.emit("NOTICE","Подожди ответа ChatGPT")
+                return False
             ident=secrets.token_hex(12)
             try:self.client.sendall(encode({"op":"ask","id":ident,"text":prompt[:600]}))
-            except OSError:return False
+            except OSError:
+                self.emit("NOTICE","Связь с вкладкой потеряна. Черновик сохранён")
+                return False
             self.pending=ident;self.phase="ask";self.deadline=time.monotonic()+240
             self.emit("NOTICE","Отправляю в ChatGPT…")
             return True
@@ -134,7 +147,14 @@ class Link:
                 _,uid,_=struct.unpack("3i",conn.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
                 if uid!=os.getuid():conn.close();continue
             except OSError:conn.close();continue
-            with self.lock:self.client=conn
+            with self.lock:
+                self.client=conn;self.auto=False
+            try:conn.sendall(encode({"op":"connected"}))
+            except OSError:
+                with self.lock:self.client=None
+                conn.close();continue
+            self.emit("LINK","on")
+            self.emit("MODE","wake")
             self.emit("NOTICE","ChatGPT подключён. Скажи «Пикс, …»")
             buf=b""
             try:
@@ -151,9 +171,10 @@ class Link:
             except (OSError,ValueError):pass
             finally:
                 with self.lock:
-                    self.client=None;self.pending=None;self.cooldown=time.monotonic()+2
+                    self.client=None;self.pending=None;self.auto=False;self.cooldown=time.monotonic()+2
                 conn.close()
-                if not self.stop.is_set():self.emit("NOTICE","Вкладка отключена. Диктовка работает.")
+                if not self.stop.is_set():
+                    self.emit("LINK","off");self.emit("MODE","wake");self.emit("NOTICE","Вкладка отключена. Диктовка работает.")
     def close(self):
         if self.server:
             self.server.close()

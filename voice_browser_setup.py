@@ -29,7 +29,7 @@ def main():
     native=data/"voice_native.py"
     if not native.exists():raise RuntimeError("Запусти ./install.sh перед подключением браузера")
     native.chmod(0o755)
-    common={"name":"Pixs Voice","version":"1.4.8","description":"Локальный голосовой диалог Pixs с выбранной вкладкой ChatGPT","permissions":["nativeMessaging"],"content_scripts":[{"matches":["https://chatgpt.com/*"],"js":["content.js"],"run_at":"document_idle"}]}
+    common={"name":"Pixs Voice","version":"1.4.9","description":"Локальный голосовой диалог Pixs с выбранной вкладкой ChatGPT","permissions":["nativeMessaging"],"content_scripts":[{"matches":["https://chatgpt.com/*"],"js":["content.js"],"run_at":"document_idle"}]}
     for browser in ("firefox","chromium"):
         dest=data/"browser-extension"/browser;dest.mkdir(parents=True,exist_ok=True)
         for file in ("content.js","background.js"):shutil.copyfile(ROOT/"browser"/file,dest/file)

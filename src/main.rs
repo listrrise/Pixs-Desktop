@@ -401,10 +401,20 @@ unsafe fn menu(c:P,st:&State,right:f64,top:f64,now:Instant){
             }
         }
         if voice_page{
-            let l=layout(c,&st.voice.status,12.,Some(200),Some(78));show(c,l,left+123.,top+48.,a);g_object_unref(l);
-            rounded(c,left+123.,top+135.,200.,208.,10.);color(c,tint(st.prefs,0.10,0.26,a));cairo_fill(c);
+            let chatgpt=st.chat.is_none();
+            let l=layout(c,&st.voice.status,12.,Some(200),Some(58));show(c,l,left+123.,top+48.,a);g_object_unref(l);
+            if chatgpt{
+                label(c,if st.voice.connected{"ChatGPT подключён"}else{"ChatGPT не подключён"},11.,left+123.,top+108.,a);
+                label(c,"Вся речь → чат",11.,left+123.,top+131.,a);
+                toggle(c,left+286.,top+128.,st.voice.auto_send,a,st.prefs);
+            }
+            rounded(c,left+123.,top+if chatgpt{156.}else{135.},200.,if chatgpt{148.}else{208.},10.);color(c,tint(st.prefs,0.10,0.26,a));cairo_fill(c);
             let draft=if st.voice.draft.is_empty(){"Здесь появится распознанная речь. Сделай паузу после фразы."}else{&st.voice.draft};
-            let l=layout(c,draft,12.,Some(182),Some(188));show(c,l,left+132.,top+145.,a);g_object_unref(l);
+            let l=layout(c,draft,12.,Some(182),Some(if chatgpt{128}else{188}));show(c,l,left+132.,top+if chatgpt{166.}else{145.},a);g_object_unref(l);
+            if chatgpt{
+                rounded(c,left+123.,top+316.,200.,34.,9.);color(c,tint(st.prefs,0.12,if st.voice.connected{0.75}else{0.25},a));cairo_fill(c);
+                label(c,"Отправить в ChatGPT",12.,left+141.,top+326.,a);
+            }
             for (bx,name) in [(123.,"Очистить"),(226.,if st.chat.is_some(){"В чат"}else{"Копировать"})]{
                 rounded(c,left+bx,top+365.,97.,34.,9.);color(c,tint(st.prefs,0.12,if bx>200.{0.75}else{0.25},a));cairo_fill(c);
                 label(c,name,12.,left+bx+9.,top+374.,a);
@@ -670,6 +680,8 @@ extern "C" fn menu_press(_:P,event:P,data:P)->B{unsafe{
         }
         if st.voice.page{
             if x>=305.&&y<=40.{st.menu_open=false;hide(st.menu_window);}
+            else if st.chat.is_none()&&x>=123.&&x<=323.&&y>=125.&&y<=151.{st.voice.toggle_auto();}
+            else if st.chat.is_none()&&x>=123.&&x<=323.&&y>=316.&&y<=350.{st.voice.send_draft();}
             else if y>=365.&&y<=399.&&x>=123.&&x<=323.{
                 if x<220.{st.voice.draft.clear();}
                 else if !st.voice.draft.is_empty(){
