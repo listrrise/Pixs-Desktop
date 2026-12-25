@@ -19,8 +19,8 @@ jobs:
         run: |
           cargo test --offline --locked
           /usr/bin/python3 bridge.py --self-test
-          /usr/bin/python3 -m py_compile bridge.py kde_portal.py wizard.py local_ai.py wallpaper.py
-          /usr/bin/python3 -m unittest -v test_local_ai.py
+          /usr/bin/python3 -m py_compile bridge.py kde_portal.py wizard.py local_ai.py wallpaper.py voice.py
+          /usr/bin/python3 -m unittest -v test_local_ai.py test_voice.py
       - name: Download official AppImage packaging tool
         run: |
           mkdir -p "$RUNNER_TEMP/pixs-bin"
@@ -39,7 +39,7 @@ jobs:
   release:
     name: Publish preview to GitHub Releases
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish Pixs Desktop 1.4.5 Preview AppImage'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish Pixs Desktop 1.4.6 Preview AppImage'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -53,11 +53,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          asset=release/Pixs-Desktop-1.4.5-x86_64.AppImage
+          asset=release/Pixs-Desktop-1.4.6-x86_64.AppImage
           test -s "$asset"
-          gh release create v1.4.5-preview "$asset" \
+          gh release create v1.4.6-preview "$asset" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --prerelease \
-            --title "Pixs Desktop 1.4.5 Preview" \
-            --notes "Исправление горячих клавиш KDE: физические коды, гарантированная попытка освобождения всех нажатых клавиш и остановка сессии при сбое. Для запуска AppImage необходимы системные зависимости из README. Реальная работа Wayland и KDE требует проверки."
+            --title "Pixs Desktop 1.4.6 Preview" \
+            --notes "Постоянная локальная диктовка Whisper, переключатель микрофона, индикатор записи и черновик речи. Голосовые зависимости опциональны: см. README. Для запуска AppImage необходимы системные зависимости из README. Реальная работа Wayland и KDE требует проверки."

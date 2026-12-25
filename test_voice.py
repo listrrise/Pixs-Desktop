@@ -1,0 +1,55 @@
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import voice
+
+def frame(value):
+    return struct.pack("<1600h",*([value]*1600))
+
+class VoiceTest(unittest.TestCase):
+    def test_silence_no_phrase(self):
+        seg=voice.Segmenter()
+        self.assertTrue(all(seg.feed(frame(0)) is None for _ in range(50)))
+    def test_phrase_and_pause(self):
+        seg=voice.Segmenter()
+        for v in [0,0,1000,1000,1000]+[0]*7:
+            self.assertIsNone(seg.feed(frame(v)))
+        self.assertEqual(len(seg.feed(frame(0))),13*voice.FRAME)
+    def test_short_noise_ignored(self):
+        seg=voice.Segmenter()
+        self.assertTrue(all(seg.feed(frame(v)) is None for v in [1000,1000]+[0]*8))
+    def test_long_phrase_bounded(self):
+        seg=voice.Segmenter()
+        result=None
+        for _ in range(voice.MAX_FRAMES):
+            result=seg.feed(frame(1000))
+        self.assertEqual(len(result),voice.FRAME*voice.MAX_FRAMES)
+    def test_missing_model(self):
+        with patch.object(voice,"model_path",return_value=Path("/nonexistent/pixs-model")),patch.object(voice.shutil,"which",return_value="/bin/false"):
+            with self.assertRaises(RuntimeError):voice.dependencies()
+    def test_parent_eof_stops_recording(self):
+        # Fake recorder emits silence until stopped; no real microphone.
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            recorder=root/"parec"
+            recorder.write_text("#!"+sys.executable+"\nimport sys,time\nwhile True:\n sys.stdout.buffer.write(bytes(3200));sys.stdout.flush();time.sleep(.03)\n")
+            recorder.chmod(0o700)
+            model=root/"model.bin";model.touch()
+            env=dict(os.environ,PATH=str(root)+os.pathsep+os.environ.get("PATH",""),PIXS_WHISPER_MODEL=str(model),PIXS_WHISPER_CLI="/bin/false")
+            p=subprocess.Popen([sys.executable,str(Path(voice.__file__)),"listen"],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+            try:
+                import select
+                self.assertTrue(select.select([p.stdout],[],[],5)[0])
+                self.assertEqual(p.stdout.readline().strip(),b"LISTENING")
+                p.stdin.close()
+                self.assertEqual(p.wait(timeout=5),0)
+            finally:
+                if p.poll() is None:p.kill();p.wait()
+                p.stdout.close()
+
+if __name__=="__main__":unittest.main()

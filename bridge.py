@@ -462,7 +462,7 @@ def start(minutes, local=False):
                 return "ERROR: session expired or stopped."
             op = obj["op"]
             if op == "status":
-                return f"OK: active; x={position[0]} y={position[1]}; overlay=pixs-rust-1.4.5; mode={'local' if local else 'chatgpt'}; pid={os.getpid()}; local-preferences=true; animation-tests=true."
+                return f"OK: active; x={position[0]} y={position[1]}; overlay=pixs-rust-1.4.6; mode={'local' if local else 'chatgpt'}; pid={os.getpid()}; local-preferences=true; animation-tests=true."
             if op == "test":
                 # Separate from ACTION_LABELS; no position change, wlrctl, wtype,
                 # screenshot, task counting or automatic completion notification.
@@ -529,6 +529,7 @@ def start(minutes, local=False):
             env=os.environ.copy()
             env.pop("PIXS_CHAT_FD",None)
             env["GDK_BACKEND"]="wayland"
+            env["PIXS_VOICE_HELPER"]=str(SCRIPT.parent/"voice.py")
             if local:
                 import local_ai
                 config=Path(os.environ.get("XDG_CONFIG_HOME") or Path.home()/".config")/"pixs-desktop/connection.json"
@@ -582,7 +583,7 @@ def start(minutes, local=False):
             server.settimeout(.25)
             deadline=time.monotonic()+minutes*60
             if not local: agent=subprocess.Popen([str(VENV_PY),str(SCRIPT),"--launch-sentinelx-internal"])
-            print(f"Pixs active for {minutes} minutes; Ctrl+C stops both clients. No continuous capture.",flush=True)
+            print(f"Pixs active for {minutes} minutes; Ctrl+C stops both clients. No background screen capture; optional local microphone dictation.",flush=True)
             def clean_reply(value):
                 return "".join(c for c in str(value)[:540] if c.isprintable() or c=="\n").encode()[:1100].decode("utf-8","ignore").strip() or "Готово."
             def local_event(kind,text):

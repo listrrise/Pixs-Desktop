@@ -9,7 +9,7 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/Pixs.AppDir"
 mkdir -p "$app/usr/share/pixs/target/release" "$app/usr/share/pixs/assets" "$app/usr/share/pixs/src"
 root="$app/usr/share/pixs"
-cp pixs install.sh launch.sh bridge.py kde_portal.py wizard.py local_ai.py wallpaper.py test_local_ai.py Cargo.toml Cargo.lock README.md CHANGELOG.md "$root/"
+cp pixs install.sh launch.sh bridge.py kde_portal.py wizard.py local_ai.py wallpaper.py voice.py test_voice.py test_local_ai.py Cargo.toml Cargo.lock README.md CHANGELOG.md "$root/"
 cp src/*.rs "$root/src/"
 cp assets/pixs.png "$root/assets/"
 cp target/release/pixs-ui "$root/target/release/"
@@ -31,4 +31,4 @@ Categories=Utility;
 Terminal=true
 DESKTOP
 cp assets/pixs.png "$app/pixs.png"
-ARCH="$(uname -m)" appimagetool "$app" "Pixs-Desktop-1.4.5-$(uname -m).AppImage"
+ARCH="$(uname -m)" appimagetool "$app" "Pixs-Desktop-1.4.6-$(uname -m).AppImage"

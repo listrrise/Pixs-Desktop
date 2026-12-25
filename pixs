@@ -44,11 +44,12 @@ case "${1:-auto}" in
     [[ ${#pids[@]} -eq 1 ]] || { echo "Нужен один запущенный Pixs из этого каталога." >&2; exit 1; }
     kill -USR1 "${pids[0]}"
     ;;
+  voice-setup) shift; exec python3 "$ROOT/voice.py" setup "$@" ;;
   wallpaper) exec python3 "$ROOT/wallpaper.py" --source "${2:-auto}" ;;
   stop) exec python3 "$ROOT/bridge.py" --stop ;;
   setup) exec python3 "$ROOT/bridge.py" --setup-sentinelx ;;
   preview) exec python3 "$ROOT/bridge.py" --preview-reply ;;
   animate) exec python3 "$ROOT/bridge.py" --test-animation "${2:-click}" ;;
-  test) python3 "$ROOT/bridge.py" --self-test; python3 -m unittest -v test_local_ai.py; cargo test --offline --locked ;;
-  *) echo "Usage: pixs {auto|wizard|customize|start [--minutes 5..120]|stop|setup|preview|demo|settings|settings-demo|animate [name]|wallpaper [path|auto]|test}" >&2; exit 2 ;;
+  test) python3 "$ROOT/bridge.py" --self-test; python3 -m unittest -v test_local_ai.py test_voice.py; cargo test --offline --locked ;;
+  *) echo "Usage: pixs {auto|wizard|customize|start [--minutes 5..120]|stop|setup|preview|demo|settings|settings-demo|animate [name]|wallpaper [path|auto]|voice-setup [--download]|test}" >&2; exit 2 ;;
 esac

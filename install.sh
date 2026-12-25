@@ -35,9 +35,9 @@ python3 bridge.py --self-test
 mkdir -p "$DEST/assets" "$DEST/src" "$DEST/target/release" "$BIN"
 if [[ "$(realpath "$DEST")" != "$ROOT" ]]; then
   install -m 755 pixs "$DEST/pixs"
-  install -m 644 bridge.py kde_portal.py wizard.py local_ai.py wallpaper.py test_local_ai.py Cargo.toml Cargo.lock README.md CHANGELOG.md "$DEST/"
+  install -m 644 bridge.py kde_portal.py wizard.py local_ai.py wallpaper.py voice.py test_voice.py test_local_ai.py Cargo.toml Cargo.lock README.md CHANGELOG.md "$DEST/"
   if [[ -f .bundled-native ]]; then install -m 644 .bundled-native "$DEST/"; else rm -f "$DEST/.bundled-native"; fi
-  install -m 644 src/main.rs src/model.rs src/settings.rs src/gaze.rs src/theme.rs "$DEST/src/"
+  install -m 644 src/main.rs src/model.rs src/settings.rs src/gaze.rs src/theme.rs src/voice.rs "$DEST/src/"
   install -m 644 assets/pixs.png "$DEST/assets/pixs.png"
   install -m 755 target/release/pixs-ui "$DEST/target/release/pixs-ui"
 fi

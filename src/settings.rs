@@ -23,8 +23,8 @@ pub const TEST_W:f64=64.;
 pub const TEST_H:f64=26.;
 pub const SPEED_LABELS:[&str;5]=["0,5×","0,65×","0,8×","1×","1,25×"];
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub struct Prefs {pub auto_notify:bool,pub follow_cursor:bool,pub speed_index:usize,pub shape:usize,pub palette:usize,pub accessory:usize,pub size_index:usize,pub pos_x:u16,pub pos_y:u16,pub menu_color:usize,pub wallpaper:Option<[u8;3]>}
-impl Default for Prefs {fn default()->Self{Self{auto_notify:true,follow_cursor:false,speed_index:1,shape:0,palette:0,accessory:3,size_index:0,pos_x:1000,pos_y:0,menu_color:0,wallpaper:None}}}
+pub struct Prefs {pub voice_input:bool,pub auto_notify:bool,pub follow_cursor:bool,pub speed_index:usize,pub shape:usize,pub palette:usize,pub accessory:usize,pub size_index:usize,pub pos_x:u16,pub pos_y:u16,pub menu_color:usize,pub wallpaper:Option<[u8;3]>}
+impl Default for Prefs {fn default()->Self{Self{voice_input:false,auto_notify:true,follow_cursor:false,speed_index:1,shape:0,palette:0,accessory:3,size_index:0,pos_x:1000,pos_y:0,menu_color:0,wallpaper:None}}}
 impl Prefs {
     pub fn speed(self)->f64{SPEEDS[self.speed_index.min(SPEEDS.len()-1)]}
     pub fn size(self)->i32{SIZES[self.size_index]}
@@ -40,6 +40,7 @@ impl Prefs {
             if let Some((key,value))=line.split_once('='){
                 match (key,value){
                     ("headphones","true")=>legacy=Some(true),("headphones","false")=>legacy=Some(false),
+                    ("voice_input","true")=>out.voice_input=true,("voice_input","false")=>out.voice_input=false,
                     ("auto_notify","true")=>out.auto_notify=true,("auto_notify","false")=>out.auto_notify=false,
                     ("follow_cursor","true")=>out.follow_cursor=true,("follow_cursor","false")=>out.follow_cursor=false,
                     ("speed",v)=>if let Ok(n)=v.parse::<usize>(){if n<SPEEDS.len(){out.speed_index=n}},
@@ -57,7 +58,7 @@ impl Prefs {
         out.accessory=match(accessory,legacy){(Some(0),Some(true))|(None,Some(true))=>3,(None,Some(false))=>0,(Some(n),_)=>n,_=>3};
         out
     }
-    fn serialize(self)->String{format!("auto_notify={}\nfollow_cursor={}\nspeed={}\nshape={}\npalette={}\naccessory={}\nsize={}\npos_x={}\npos_y={}\nmenu_color={}\n",self.auto_notify,self.follow_cursor,self.speed_index,self.shape,self.palette,self.accessory,self.size_index,self.pos_x,self.pos_y,self.menu_color)}
+    fn serialize(self)->String{format!("voice_input={}\nauto_notify={}\nfollow_cursor={}\nspeed={}\nshape={}\npalette={}\naccessory={}\nsize={}\npos_x={}\npos_y={}\nmenu_color={}\n",self.voice_input,self.auto_notify,self.follow_cursor,self.speed_index,self.shape,self.palette,self.accessory,self.size_index,self.pos_x,self.pos_y,self.menu_color)}
     fn path()->Option<PathBuf>{
         let root=std::env::var_os("XDG_CONFIG_HOME").filter(|p|!p.is_empty()).map(PathBuf::from)
             .filter(|p|p.is_absolute()).or_else(||std::env::var_os("HOME").map(|p|PathBuf::from(p).join(".config")))?;
@@ -122,7 +123,7 @@ pub fn edit_hit(x:f64,y:f64)->Hit{
 #[cfg(test)]mod tests{
     use super::*;
     #[test]fn settings_roundtrip(){
-        let p=Prefs{auto_notify:false,follow_cursor:true,speed_index:4,shape:2,palette:4,accessory:1,size_index:4,pos_x:123,pos_y:456,menu_color:6,wallpaper:None};
+        let p=Prefs{voice_input:true,auto_notify:false,follow_cursor:true,speed_index:4,shape:2,palette:4,accessory:1,size_index:4,pos_x:123,pos_y:456,menu_color:6,wallpaper:None};
         assert_eq!(Prefs::parse(&p.serialize()),p);
         assert_eq!(Prefs::parse("speed=999\nheadphones=no"),Prefs::default());
     }

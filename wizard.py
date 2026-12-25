@@ -17,7 +17,7 @@ PREF=CONFIG/"preferences.conf"
 PROFILE=CONFIG/"connection.json"
 HOST=socket.gethostname()+"-cursor"
 URL="https://mcp.sentinelx.app/auth/dashboard/enroll?"+urlencode({"host_id":HOST})
-DEFAULTS={"auto_notify":"true","follow_cursor":"false","speed":"1","shape":"0","palette":"0","accessory":"3","size":"0","pos_x":"1000","pos_y":"0","menu_color":"0"}
+DEFAULTS={"voice_input":"false","auto_notify":"true","follow_cursor":"false","speed":"1","shape":"0","palette":"0","accessory":"3","size":"0","pos_x":"1000","pos_y":"0","menu_color":"0"}
 COLORS=[(.60,.28,.96),(.18,.65,.95),(.95,.30,.57),(.14,.80,.55),(.99,.67,.21)]
 SHAPES=["Ромб","Сфера","Куб"]
 PALETTES=["Фиолетовый","Голубой","Розовый","Мятный","Янтарный","Обои"]
@@ -41,7 +41,7 @@ def preferences():
             if not sep:continue
             if key=="headphones" and val in ("true","false"):legacy=val=="true";continue
             if key not in out:continue
-            if key in ("auto_notify","follow_cursor") and val in ("true","false"):out[key]=val
+            if key in ("voice_input","auto_notify","follow_cursor") and val in ("true","false"):out[key]=val
             elif val.isascii() and val.isdigit() and int(val)<{"speed":5,"shape":3,"palette":6,"accessory":4,"size":5,"pos_x":1001,"pos_y":1001,"menu_color":8}.get(key,0):
                 out[key]=val
                 if key=="accessory":accessory=val

@@ -7,6 +7,7 @@ mod model;
 mod settings;
 mod gaze;
 mod theme;
+mod voice;
 use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
 use settings::{Prefs,Hit,MENU_W,MENU_H,MARGIN_RIGHT,MARGIN_TOP};
 use model::{Pose,Reaction};
@@ -49,6 +50,9 @@ extern "C" {
     fn gtk_overlay_new()->P;
     fn gtk_overlay_add_overlay(overlay:P,child:P);
     fn gtk_entry_new()->P;
+    fn gdk_atom_intern_static_string(s:*const c_char)->P;
+    fn gtk_clipboard_get(atom:P)->P;
+    fn gtk_clipboard_set_text(clipboard:P,text:*const c_char,len:c_int);
     fn gtk_entry_get_text(w:P)->*const c_char;
     fn gtk_entry_set_text(w:P,text:*const c_char);
     fn gtk_entry_set_placeholder_text(w:P,text:*const c_char);
@@ -212,7 +216,7 @@ impl Chat {
 fn hex(s:&str)->String{s.as_bytes().iter().map(|b|format!("{:02x}",b)).collect::<Vec<_>>().join("")}
 struct State {
     window:P, area:P, launcher:P, launcher_box:P, menu_window:P, main:P, rx:Receiver<Event>,
-    chat:Option<Chat>,
+    chat:Option<Chat>, voice:voice::Voice,
     started:Instant, last:Instant, input_check:Instant, ready:bool, quitting:bool, failed:bool,
     activity:String, act_until:Instant, width:f64, width_target:f64,
     reply:String, opened:Instant, close_at:Instant, closing:Option<Instant>,
@@ -251,7 +255,7 @@ impl State {
             Event::Chat(kind,msg)=>{
                 if let Some(ch)=self.chat.as_mut(){
                     ch.busy=false;ch.page=true;self.act_until=now;self.activity.clear();self.width_target=self.prefs.size() as f64;
-                    if kind=="CHAT_PENDING"{ch.pending=Some(msg);self.reaction=None;self.menu_open=true;}
+                    if kind=="CHAT_PENDING"{self.voice.page=false;ch.pending=Some(msg);self.reaction=None;self.menu_open=true;}
                     else{
                         ch.pending=None;ch.answer(msg.clone());
                         if kind!="CHAT_EXEC"{self.open_reply(msg,5,now);}
@@ -353,13 +357,21 @@ unsafe fn menu(c:P,st:&State,right:f64,top:f64,now:Instant){
     let a=settings::smooth(((e-0.58)/0.42).clamp(0.,1.));
     if a>0.001{
         rounded(c,left+13.,top+13.,94.,394.,14.);color(c,tint(st.prefs,0.07,0.22,0.55*a));cairo_fill(c);
-        let chat_page=st.chat.as_ref().map(|ch|ch.page).unwrap_or(false)&&st.edit_anchor.is_none();
-        label(c,if chat_page{"Пикс"}else if st.edit_anchor.is_some(){"Редактирование"}else{"Настройки"},15.,left+123.,top+14.,a);
+        let voice_page=st.voice.page&&st.edit_anchor.is_none();
+        let chat_page=!voice_page&&st.chat.as_ref().map(|ch|ch.page).unwrap_or(false)&&st.edit_anchor.is_none();
+        label(c,if voice_page{"Голосовой ввод"}else if chat_page{"Пикс"}else if st.edit_anchor.is_some(){"Редактирование"}else{"Настройки"},15.,left+123.,top+14.,a);
         let x1=left+317.;let y1=top+22.;color(c,[0.78,0.74,0.85,a]);cairo_set_line_width(c,1.8);
         cairo_move_to(c,x1-4.,y1-4.);cairo_line_to(c,x1+4.,y1+4.);
         cairo_move_to(c,x1+4.,y1-4.);cairo_line_to(c,x1-4.,y1+4.);cairo_stroke(c);
+        if st.edit_anchor.is_none(){
+            label(c,"Микрофон",11.,left+23.,top+267.,a);
+            toggle(c,left+44.,top+286.,st.prefs.voice_input,a,st.prefs);
+            rounded(c,left+20.,top+318.,80.,29.,9.);color(c,tint(st.prefs,0.10,0.34,a));cairo_fill(c);
+            label(c,if voice_page{"Назад"}else{"Диктовка"},11.,left+27.,top+326.,a);
+            if st.voice.active(){dot(c,left+60.,top+359.,3.5,[1.,0.24,0.34,a]);}
+        }
         if let Some(ch)=st.chat.as_ref(){
-            if st.edit_anchor.is_none(){
+            if st.edit_anchor.is_none()&&!voice_page{
                 rounded(c,left+20.,top+32.,80.,29.,9.);color(c,tint(st.prefs,0.10,0.34,a));cairo_fill(c);
                 label(c,if chat_page{"Настройки"}else{"Чат"},11.,left+28.,top+40.,a);
             }
@@ -388,7 +400,16 @@ unsafe fn menu(c:P,st:&State,right:f64,top:f64,now:Instant){
                 }
             }
         }
-        if chat_page {
+        if voice_page{
+            let l=layout(c,&st.voice.status,12.,Some(200),Some(78));show(c,l,left+123.,top+48.,a);g_object_unref(l);
+            rounded(c,left+123.,top+135.,200.,208.,10.);color(c,tint(st.prefs,0.10,0.26,a));cairo_fill(c);
+            let draft=if st.voice.draft.is_empty(){"Здесь появится распознанная речь. Сделай паузу после фразы."}else{&st.voice.draft};
+            let l=layout(c,draft,12.,Some(182),Some(188));show(c,l,left+132.,top+145.,a);g_object_unref(l);
+            for (bx,name) in [(123.,"Очистить"),(226.,if st.chat.is_some(){"В чат"}else{"Копировать"})]{
+                rounded(c,left+bx,top+365.,97.,34.,9.);color(c,tint(st.prefs,0.12,if bx>200.{0.75}else{0.25},a));cairo_fill(c);
+                label(c,name,12.,left+bx+9.,top+374.,a);
+            }
+        }else if chat_page {
         }else if st.edit_anchor.is_some(){
             label(c,"Размер",13.,left+123.,top+49.,a);
             label(c,&format!("{} px",st.prefs.size()),12.,left+278.,top+49.,a);
@@ -446,6 +467,7 @@ unsafe fn menu(c:P,st:&State,right:f64,top:f64,now:Instant){
     let cx=(right-size/2.)*(1.-e)+(left+60.)*e;
     let cy=top+(size*0.53)*(1.-e)+198.*e;
     model::draw(c,cx,cy,size*0.321*(1.-e)+33.9*e,st.pose(now),st.prefs);
+    if st.voice.active(){dot(c,right-7.,top+7.,3.3,[1.,0.24,0.34,1.]);}
     cairo_restore(c);
 }
 extern "C" fn draw(_:P,c:P,w:c_int,h:c_int,data:P){
@@ -501,6 +523,7 @@ extern "C" fn draw(_:P,c:P,w:c_int,h:c_int,data:P){
             }else{
                 panel(c,pill_x,top,st.width,sz,sz/2.,st.prefs);
                 model::draw(c,cx,top+sz*0.53,sz*0.321,st.pose(now),st.prefs);
+                if st.voice.active(){dot(c,cx+sz/2.-6.,top+6.,3.3,[1.,0.24,0.34,1.]);}
                 if st.width>sz+11.{
                     let tx=if leftward{pill_x+9.}else{ix+sz+5.};
                     cairo_save(c);rounded(c,tx,top+2.,(st.width-sz-11.).max(1.),sz-4.,5.);cairo_clip(c);
@@ -570,7 +593,7 @@ unsafe fn update_surfaces(st:&mut State,now:Instant)->bool{
     if launcher&&gtk_widget_get_visible(st.launcher)==0{gtk_widget_show_all(st.launcher);st.surfaces_changed=now;}
     if expanded&&gtk_widget_get_visible(st.menu_window)==0{gtk_widget_show_all(st.menu_window);st.surfaces_changed=now;}
     if let Some(ch)=st.chat.as_ref(){
-        let show=expanded&&ch.page&&st.edit_anchor.is_none()&&!ch.busy&&ch.pending.is_none();
+        let show=expanded&&!st.voice.page&&ch.page&&st.edit_anchor.is_none()&&!ch.busy&&ch.pending.is_none();
         if show&&gtk_widget_get_visible(ch.entry)==0{
             gtk_layer_set_keyboard_mode(st.menu_window,2);gtk_window_set_accept_focus(st.menu_window,1);
             gtk_widget_show(ch.entry);
@@ -596,6 +619,7 @@ extern "C" fn small_draw(widget:P,c:P,data:P)->B{unsafe{
     if gtk_widget_get_allocated_width(widget)<MENU_W{
         let sz=st.prefs.size() as f64;panel(c,0.,0.,sz,sz,sz/2.,st.prefs);
         model::draw(c,sz/2.,sz*0.53,sz*0.321,st.pose(now),st.prefs);
+        if st.voice.active(){dot(c,sz-6.,6.,3.3,[1.,0.24,0.34,1.]);}
     }else{
         menu(c,st,MENU_W as f64,0.,now);
         if st.chat.is_some(){return 0}
@@ -617,7 +641,7 @@ extern "C" fn launcher_press(_:P,event:P,data:P)->B{unsafe{
 }1}
 unsafe fn chat_submit(st:&mut State){
     if let Some(ch)=st.chat.as_mut(){
-        if ch.busy||ch.pending.is_some()||!ch.page{return}
+        if ch.busy||ch.pending.is_some()||!ch.page||st.voice.page{return}
         let raw=gtk_entry_get_text(ch.entry);if raw.is_null(){return}
         let question=CStr::from_ptr(raw).to_string_lossy().trim().to_string();
         if question.is_empty()||question.chars().count()>600{return}
@@ -634,6 +658,38 @@ extern "C" fn menu_press(_:P,event:P,data:P)->B{unsafe{
     if !st.ready||!st.idle(Instant::now()){return 0}
     let(mut x,mut y,mut button)=(0.,0.,0);
     if gdk_event_get_button(event,&mut button)==0||button!=1||gdk_event_get_coords(event,&mut x,&mut y)==0{return 0}
+    if st.edit_anchor.is_none(){
+        if x>=20.&&x<=100.&&y>=258.&&y<=310.{
+            st.prefs.voice_input=!st.prefs.voice_input;
+            if st.prefs.voice_input {st.voice.failed=false;st.voice.page=true;}
+            else {st.voice.stop();}
+            st.save_prefs();gtk_widget_queue_draw(st.menu_window);return 1
+        }
+        if x>=20.&&x<=100.&&y>=318.&&y<=347.{
+            st.voice.page=!st.voice.page;gtk_widget_queue_draw(st.menu_window);return 1
+        }
+        if st.voice.page{
+            if x>=305.&&y<=40.{st.menu_open=false;hide(st.menu_window);}
+            else if y>=365.&&y<=399.&&x>=123.&&x<=323.{
+                if x<220.{st.voice.draft.clear();}
+                else if !st.voice.draft.is_empty(){
+                    if let Some(ch)=st.chat.as_mut(){
+                        if !ch.busy&&ch.pending.is_none(){
+                            let raw=gtk_entry_get_text(ch.entry);
+                            let old=if raw.is_null(){String::new()}else{CStr::from_ptr(raw).to_string_lossy().into_owned()};
+                            let text=format!("{} {}",old,st.voice.draft).trim().to_string();
+                            if text.chars().count()<=600{gtk_entry_set_text(ch.entry,cs(&text).as_ptr());ch.page=true;st.voice.page=false;st.voice.draft.clear();}
+                            else{st.voice.status="Очисти поле чата: лимит 600 символов".into();}
+                        }
+                    }else{
+                        let clipboard=gtk_clipboard_get(gdk_atom_intern_static_string(b"CLIPBOARD\0".as_ptr() as *const c_char));
+                        if !clipboard.is_null(){gtk_clipboard_set_text(clipboard,cs(&st.voice.draft).as_ptr(),-1);st.voice.status="Скопировано".into();}
+                    }
+                }
+            }
+            gtk_widget_queue_draw(st.menu_window);return 1
+        }
+    }
     if let Some(ch)=st.chat.as_mut(){
         if st.edit_anchor.is_none(){
             if x>=20.&&x<=100.&&y>=32.&&y<=61.{ch.page=!ch.page;gtk_widget_queue_draw(st.menu_window);return 1}
@@ -732,7 +788,8 @@ extern "C" fn tick(data:P)->B{
             Err(mpsc::TryRecvError::Empty)=>break,
             Err(mpsc::TryRecvError::Disconnected)=>{st.quitting=true;break;}
         }}
-        if st.quitting{g_main_loop_quit(st.main);return 0}
+        if st.quitting{st.voice.stop();g_main_loop_quit(st.main);return 0}
+        if st.ready&&st.voice.tick(st.prefs.voice_input){changed=true;}
         if !st.reply.is_empty() && st.closing.is_none() && now>=st.close_at{st.closing=Some(now);changed=true;}
         if let Some(t)=st.closing{if now.duration_since(t).as_secs_f64()*st.speed()>=CLOSE{st.reply.clear();st.closing=None;changed=true;}}
         if st.cursor.is_some() && now>=st.cursor_until{st.cursor=None;changed=true}
@@ -862,7 +919,7 @@ fn run()->Result<(),String>{
         let(theme_enable,theme_rx)=theme::worker();
         let (gaze_enable,gaze_rx)=gaze::worker();
         let main=g_main_loop_new(ptr::null_mut(),0);let now=Instant::now();
-        let state=Box::new(State{window,area,launcher,launcher_box,menu_window,main,rx,chat,started:now,last:now,input_check:now,ready:false,quitting:false,failed:false,activity:String::new(),act_until:now,width:sz as f64,width_target:sz as f64,reply:String::new(),opened:now,close_at:now,closing:None,cursor:None,cursor_until:now,reaction:None,celebration:None,variant:0,seed:(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64).max(1),next_blink:now+Duration::from_secs(3),idle_blink:None,prefs,edit_anchor:None,geometry:Some((sz,x,y,mx,my)),theme_enable,theme_rx,menu_open:false,menu_progress:0.,ack:false,save_failed:false,preview:None,gaze_enable,gaze_rx,gaze_target:(0.,0.),gaze_pose:(0.,0.),gaze_last:now,surfaces_changed:now});
+        let state=Box::new(State{window,area,launcher,launcher_box,menu_window,main,rx,chat,voice:voice::Voice::new(),started:now,last:now,input_check:now,ready:false,quitting:false,failed:false,activity:String::new(),act_until:now,width:sz as f64,width_target:sz as f64,reply:String::new(),opened:now,close_at:now,closing:None,cursor:None,cursor_until:now,reaction:None,celebration:None,variant:0,seed:(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64).max(1),next_blink:now+Duration::from_secs(3),idle_blink:None,prefs,edit_anchor:None,geometry:Some((sz,x,y,mx,my)),theme_enable,theme_rx,menu_open:false,menu_progress:0.,ack:false,save_failed:false,preview:None,gaze_enable,gaze_rx,gaze_target:(0.,0.),gaze_pose:(0.,0.),gaze_last:now,surfaces_changed:now});
         let data=Box::into_raw(state) as P;
         if let Some(ch)=(&*(data as *mut State)).chat.as_ref(){
             g_signal_connect_data(ch.entry,cs("activate").as_ptr(),chat_activate as *const () as *const c_void,data,ptr::null_mut(),0);
