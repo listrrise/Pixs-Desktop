@@ -5,6 +5,7 @@ use std::{ffi::{c_char,c_int,c_uint,c_void,CString}, io::{self,BufRead,Write}, p
 mod model;
 mod settings;
 mod gaze;
+mod theme;
 use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
 use settings::{Prefs,Hit,MENU_W,MENU_H,MARGIN_RIGHT,MARGIN_TOP};
 use model::{Pose,Reaction};
@@ -19,8 +20,6 @@ fn expected_size()->(i32,i32){
 }
 const OPEN: f64 = 0.42;
 const CLOSE: f64 = 0.52;
-const BG: [f64;4] = [0.105,0.087,0.14,0.97];
-const PURPLE: [f64;4] = [0.71,0.47,1.0,1.0];
 
 #[link(name="gtk-layer-shell")]
 extern "C" {
@@ -39,6 +38,7 @@ extern "C" {
     fn gtk_init_check(argc:*mut c_int,argv:*mut *mut *mut c_char)->B;
     fn gtk_window_new(kind:c_int)->P;
     fn gtk_window_set_default_size(w:P,width:c_int,height:c_int);
+    fn gtk_window_resize(w:P,width:c_int,height:c_int);
     fn gtk_window_set_resizable(w:P,b:B);
     fn gtk_window_set_title(w:P,t:*const c_char);
     fn gtk_window_set_decorated(w:P,decorated:B);
@@ -184,21 +184,25 @@ fn event(line:&str)->Option<Event>{
     }
 }
 struct State {
-    window:P, area:P, launcher:P, menu_window:P, main:P, rx:Receiver<Event>,
+    window:P, area:P, launcher:P, launcher_box:P, menu_window:P, main:P, rx:Receiver<Event>,
     started:Instant, last:Instant, input_check:Instant, ready:bool, quitting:bool, failed:bool,
     activity:String, act_until:Instant, width:f64, width_target:f64,
     reply:String, opened:Instant, close_at:Instant, closing:Option<Instant>,
     cursor:Option<(f64,f64)>, cursor_until:Instant,
     reaction:Option<(Reaction,Instant,Option<Instant>)>, celebration:Option<(u8,Instant,bool)>,
     variant:u8, seed:u64, next_blink:Instant, idle_blink:Option<Instant>,
-    prefs:Prefs, menu_open:bool, menu_progress:f64, ack:bool, save_failed:bool, preview:Option<Preview>,
+    prefs:Prefs, edit_anchor:Option<(i32,i32)>, geometry:Option<(i32,i32,i32,i32,i32)>, theme_enable:Arc<AtomicBool>, theme_rx:Receiver<Option<[u8;3]>>, menu_open:bool, menu_progress:f64, ack:bool, save_failed:bool, preview:Option<Preview>,
     gaze_enable:Arc<AtomicBool>, gaze_rx:Receiver<gaze::Point>, gaze_target:(f64,f64), gaze_pose:(f64,f64), gaze_last:Instant, surfaces_changed:Instant,
 }
 impl State {
     fn speed(&self)->f64{self.prefs.speed()}
+    fn positions(&self,w:i32,h:i32)->(i32,i32,i32,i32){
+        let (x,y,mx,my)=settings::placement(self.prefs,w,h);
+        let (mx,my)=self.edit_anchor.unwrap_or((mx,my));(x,y,mx,my)
+    }
     fn idle(&self,now:Instant)->bool{self.preview.is_none() && now>=self.act_until && self.reaction.is_none() && self.celebration.is_none() && self.reply.is_empty()}
     fn begin_preview(&mut self,kind:TestKind,now:Instant)->bool{
-        if !self.ready||!self.idle(now){return false}
+        if !self.ready||!self.idle(now)||self.edit_anchor.is_some(){return false}
         let reopen=self.menu_open||self.menu_progress>0.5;
         let variant=if kind==TestKind::Success{
             self.variant=model::random_next(&mut self.seed,self.variant);self.variant
@@ -209,7 +213,7 @@ impl State {
     }
     fn open_reply(&mut self,msg:String,n:u64,now:Instant){
         self.reply=msg;self.opened=now;self.close_at=now+Duration::from_secs(n)+Duration::from_secs_f64(OPEN/self.speed());self.closing=None;
-        self.menu_open=false;
+        self.menu_open=false;self.edit_anchor=None;
     }
     fn save_prefs(&mut self){
         self.save_failed=if let Err(e)=self.prefs.save(){eprintln!("Pixs: settings not saved: {e}");true}else{false};
@@ -217,12 +221,12 @@ impl State {
     fn apply(&mut self, ev:Event, now:Instant){
         match ev {
             Event::Move(x,y)=>{self.cursor=Some((x,y));self.cursor_until=now+Duration::from_secs(8);}
-            Event::Activity(msg,n)=>{self.preview=None;self.activity=msg;self.act_until=now+Duration::from_secs(n);self.menu_open=false;}
+            Event::Activity(msg,n)=>{self.edit_anchor=None;self.preview=None;self.activity=msg;self.act_until=now+Duration::from_secs(n);self.menu_open=false;}
             Event::Reply(msg,n)=>{self.preview=None;self.open_reply(msg,n,now);self.act_until=now;}
-            Event::React(kind)=>{self.preview=None;self.reaction=Some((kind,now,None));self.celebration=None;self.idle_blink=None;self.menu_open=false;self.ack=true;}
+            Event::React(kind)=>{self.edit_anchor=None;self.preview=None;self.reaction=Some((kind,now,None));self.celebration=None;self.idle_blink=None;self.menu_open=false;self.ack=true;}
             Event::ReactEnd=>{if let Some((kind,start,_))=self.reaction{let d=kind.duration()/self.speed();let elapsed=now.saturating_duration_since(start).as_secs_f64();let finish=(elapsed/d).ceil().max(1.)*d;self.reaction=Some((kind,start,Some(start+Duration::from_secs_f64(finish))));}}
             Event::Done(msg,n,success,automatic)=>{
-                self.preview=None;
+                self.edit_anchor=None;self.preview=None;
                 if !automatic||self.prefs.auto_notify{self.open_reply(msg,n,now);}
                 self.menu_open=false;
                 self.act_until=now;self.reaction=None;self.idle_blink=None;
@@ -273,10 +277,11 @@ unsafe fn rounded(c:P,x:f64,y:f64,w:f64,h:f64,r:f64){
     cairo_new_sub_path(c);cairo_arc(c,x+w-r,y+r,r,-a/2.0,0.0);cairo_arc(c,x+w-r,y+h-r,r,0.0,a/2.0);
     cairo_arc(c,x+r,y+h-r,r,a/2.0,a);cairo_arc(c,x+r,y+r,r,a,1.5*a);cairo_close_path(c);
 }
-unsafe fn panel(c:P,x:f64,y:f64,w:f64,h:f64,r:f64){
+fn tint(p:Prefs,base:f64,mix:f64,a:f64)->[f64;4]{let t=p.tint();[base+t[0]*mix,base+t[1]*mix,base+t[2]*mix,a]}
+unsafe fn panel(c:P,x:f64,y:f64,w:f64,h:f64,r:f64,p:Prefs){
     rounded(c,x,y+2.0,w,h,r);color(c,[0.,0.,0.,0.22]);cairo_fill(c);
-    rounded(c,x,y,w,h,r);color(c,BG);cairo_fill_preserve(c);
-    color(c,[0.65,0.42,0.98,0.30]);cairo_set_line_width(c,0.8);cairo_stroke(c);
+    rounded(c,x,y,w,h,r);color(c,tint(p,0.045,0.10,0.97));cairo_fill_preserve(c);
+    color(c,tint(p,0.15,0.80,0.42));cairo_set_line_width(c,0.8);cairo_stroke(c);
 }
 unsafe fn layout(c:P,text:&str,size:f64,width:Option<i32>,max_height:Option<i32>)->P{
     let l=pango_cairo_create_layout(c);let f=pango_font_description_from_string(cs("Sans Medium").as_ptr());
@@ -294,61 +299,83 @@ unsafe fn label(c:P,text:&str,size:f64,x:f64,y:f64,alpha:f64){
 unsafe fn dot(c:P,x:f64,y:f64,r:f64,rgba:[f64;4]){
     cairo_new_path(c);cairo_arc(c,x,y,r,0.,std::f64::consts::TAU);color(c,rgba);cairo_fill(c);
 }
-unsafe fn toggle(c:P,x:f64,y:f64,on:bool,a:f64){
+unsafe fn toggle(c:P,x:f64,y:f64,on:bool,a:f64,p:Prefs){
     rounded(c,x,y,36.,20.,10.);
-    color(c,if on{[0.62,0.34,0.98,a]}else{[0.26,0.24,0.32,a]});cairo_fill(c);
+    color(c,if on{tint(p,0.10,0.85,a)}else{tint(p,0.20,0.10,a)});cairo_fill(c);
     dot(c,x+(if on{26.}else{10.}),y+10.,7.1,[0.97,0.95,1.,a]);
 }
 unsafe fn menu(c:P,st:&State,right:f64,top:f64,now:Instant){
     let e=settings::smooth(st.menu_progress);
-    let (width,height)=settings::dimensions(st.menu_progress);
+    let size=st.prefs.size() as f64;let (width,height)=settings::dimensions(st.menu_progress,size);
     let x=right-width;let radius=17.+4.*e;
-    panel(c,x,top,width,height,radius);
+    panel(c,x,top,width,height,radius,st.prefs);
     // Keep controls inside the growing rounded surface.
     cairo_save(c);rounded(c,x,top,width,height,radius);cairo_clip(c);
     let left=right-MENU_W as f64;
     let a=settings::smooth(((e-0.58)/0.42).clamp(0.,1.));
     if a>0.001{
-        rounded(c,left+13.,top+13.,94.,394.,14.);color(c,[0.18,0.13,0.25,0.55*a]);cairo_fill(c);
-        label(c,"Настройки",15.,left+123.,top+14.,a);
+        rounded(c,left+13.,top+13.,94.,394.,14.);color(c,tint(st.prefs,0.07,0.22,0.55*a));cairo_fill(c);
+        label(c,if st.edit_anchor.is_some(){"Редактирование"}else{"Настройки"},15.,left+123.,top+14.,a);
         let x1=left+317.;let y1=top+22.;color(c,[0.78,0.74,0.85,a]);cairo_set_line_width(c,1.8);
         cairo_move_to(c,x1-4.,y1-4.);cairo_line_to(c,x1+4.,y1+4.);
         cairo_move_to(c,x1+4.,y1-4.);cairo_line_to(c,x1-4.,y1+4.);cairo_stroke(c);
-        label(c,"Наушники",13.,left+123.,top+49.,a);
-        toggle(c,left+288.,top+46.,st.prefs.headphones,a);
+        if st.edit_anchor.is_some(){
+            label(c,"Размер",13.,left+123.,top+49.,a);
+            label(c,&format!("{} px",st.prefs.size()),12.,left+278.,top+49.,a);
+            rounded(c,left+132.,top+92.,180.,4.,2.);color(c,tint(st.prefs,0.15,0.35,a));cairo_fill(c);
+            for i in 0..5{dot(c,left+132.+45.*i as f64,top+94.,if i==st.prefs.size_index{7.}else{3.},tint(st.prefs,0.35,0.60,a));}
+            label(c,"Положение на экране",13.,left+123.,top+127.,a);
+            rounded(c,left+125.,top+155.,198.,115.,8.);color(c,tint(st.prefs,0.055,0.13,a));cairo_fill_preserve(c);
+            color(c,tint(st.prefs,0.20,0.55,a));cairo_set_line_width(c,1.);cairo_stroke(c);
+            dot(c,left+125.+198.*st.prefs.pos_x as f64/1000.,top+155.+115.*st.prefs.pos_y as f64/1000.,6.,tint(st.prefs,0.25,0.72,a));
+            for (i,(name,value)) in [
+                ("Цвет Пикса",settings::PALETTE_NAMES[st.prefs.palette]),
+                ("Цвет меню",settings::MENU_COLORS[st.prefs.menu_color]),
+                ("Сброс","Размер и позиция"),
+                ("Готово","")
+            ].iter().enumerate(){
+                let y=top+[290.,322.,355.,386.][i];
+                rounded(c,left+123.,y,200.,27.,8.);color(c,tint(st.prefs,0.10,0.30,0.95*a));cairo_fill(c);
+                label(c,name,11.,left+131.,y+6.,a);label(c,value,10.,left+218.,y+7.,a);
+            }
+            if st.prefs.needs_wallpaper()&&st.prefs.wallpaper.is_none(){label(c,"Обои не найдены",10.,left+20.,top+340.,a);}
+        }else{
+        rounded(c,left+123.,top+42.,200.,30.,8.);color(c,tint(st.prefs,0.10,0.32,0.95*a));cairo_fill(c);
+        label(c,"Редактор виджета",12.,left+132.,top+49.,a);
         label(c,"Автоуведомления",13.,left+123.,top+81.,a);
-        toggle(c,left+288.,top+78.,st.prefs.auto_notify,a);
+        toggle(c,left+288.,top+78.,st.prefs.auto_notify,a,st.prefs);
         let portal=std::env::var("PIXS_BACKEND").as_deref()==Ok("portal");
         label(c,if portal{"Взгляд: Hyprland"}else{"Взгляд за курсором"},13.,left+123.,top+113.,if portal{a*0.55}else{a});
-        toggle(c,left+288.,top+110.,st.prefs.follow_cursor&&!portal,if portal{a*0.55}else{a});
+        toggle(c,left+288.,top+110.,st.prefs.follow_cursor&&!portal,if portal{a*0.55}else{a},st.prefs);
         label(c,"Скорость",12.,left+123.,top+144.,0.87*a);
         label(c,settings::SPEED_LABELS[st.prefs.speed_index],12.,left+288.,top+144.,a);
         let track_x=left+132.;let track_y=top+178.;
-        rounded(c,track_x,track_y-2.,180.,4.,2.);color(c,[0.33,0.28,0.43,a]);cairo_fill(c);
-        if st.prefs.speed_index>0{rounded(c,track_x,track_y-2.,45.*st.prefs.speed_index as f64,4.,2.);color(c,[0.62,0.34,0.98,a]);cairo_fill(c);}
-        for i in 0..5 {dot(c,track_x+45.*i as f64,track_y,if i==st.prefs.speed_index{6.5}else{3.},if i==st.prefs.speed_index{[0.85,0.69,1.,a]}else{[0.55,0.48,0.67,a]});}
+        rounded(c,track_x,track_y-2.,180.,4.,2.);color(c,tint(st.prefs,0.18,0.23,a));cairo_fill(c);
+        if st.prefs.speed_index>0{rounded(c,track_x,track_y-2.,45.*st.prefs.speed_index as f64,4.,2.);color(c,tint(st.prefs,0.10,0.85,a));cairo_fill(c);}
+        for i in 0..5 {dot(c,track_x+45.*i as f64,track_y,if i==st.prefs.speed_index{6.5}else{3.},if i==st.prefs.speed_index{tint(st.prefs,0.40,0.59,a)}else{tint(st.prefs,0.34,0.30,a)});}
         label(c,"Тест анимации",12.,left+123.,top+203.,0.87*a);
         for (i,(_,name)) in settings::TESTS.iter().enumerate(){
             let bx=left+settings::TEST_X+(i%3) as f64*settings::TEST_STEP_X;
             let by=top+settings::TEST_Y+(i/3) as f64*settings::TEST_STEP_Y;
-            rounded(c,bx,by,settings::TEST_W,settings::TEST_H,7.);color(c,[0.25,0.19,0.36,0.93*a]);cairo_fill(c);
+            rounded(c,bx,by,settings::TEST_W,settings::TEST_H,7.);color(c,tint(st.prefs,0.10,0.29,0.93*a));cairo_fill(c);
             let l=layout(c,name,11.,None,None);let(w,h)=measure(l);
             show(c,l,bx+(settings::TEST_W-w as f64)*0.5,by+(settings::TEST_H-h as f64)*0.5,a);g_object_unref(l);
         }
         for (i,(name,value)) in [
             ("Форма",["Ромб","Сфера","Куб"][st.prefs.shape]),
-            ("Цвет",["Фиолетовый","Голубой","Розовый","Мятный","Янтарный"][st.prefs.palette]),
-            ("Аксессуар",["Нет","Ушки","Антенна"][st.prefs.accessory])
+            ("Цвет",settings::PALETTE_NAMES[st.prefs.palette]),
+            ("Аксессуар",settings::ACCESSORY_NAMES[st.prefs.accessory])
         ].iter().enumerate(){
             let y=top+324.+28.*i as f64;
-            rounded(c,left+123.,y,200.,25.,8.);color(c,[0.25,0.19,0.36,0.93*a]);cairo_fill(c);
+            rounded(c,left+123.,y,200.,25.,8.);color(c,tint(st.prefs,0.10,0.29,0.93*a));cairo_fill(c);
             label(c,name,11.,left+131.,y+5.,a);label(c,value,11.,left+223.,y+5.,a);
+        }
         }
         if st.save_failed{label(c,"Не сохранено",10.,left+22.,top+373.,a);}
     }
-    let cx=(right-17.)*(1.-e)+(left+60.)*e;
-    let cy=top+18.+(198.-18.)*e;
-    model::draw(c,cx,cy,10.9+23.0*e,st.pose(now),st.prefs);
+    let cx=(right-size/2.)*(1.-e)+(left+60.)*e;
+    let cy=top+(size*0.53)*(1.-e)+198.*e;
+    model::draw(c,cx,cy,size*0.321*(1.-e)+33.9*e,st.pose(now),st.prefs);
     cairo_restore(c);
 }
 extern "C" fn draw(_:P,c:P,w:c_int,h:c_int,data:P){
@@ -360,43 +387,60 @@ extern "C" fn draw(_:P,c:P,w:c_int,h:c_int,data:P){
         cairo_set_operator(c,2); // OVER
         let live=now<st.act_until && !st.activity.is_empty();
         let status=layout(c,&st.activity,12.0,None,None);
-        let (sw,sh)=measure(status);st.width_target=if live{(sw as f64+47.0).clamp(34.0,300.0)}else{34.0};
-        let right=w as f64-MARGIN_RIGHT as f64;let top=MARGIN_TOP as f64;let x=right-st.width;
+        let (sw,sh)=measure(status);let sz=st.prefs.size() as f64;
+        let (ix,iy,mx,my)=st.positions(w,h);
+        let (ix,iy,mx,my)=(ix as f64,iy as f64,mx as f64,my as f64);
+        let cx=ix+sz/2.;let top=iy;
+        let leftward=cx>=w as f64/2.;
+        let available=if leftward{ix+sz}else{w as f64-ix};
+        st.width_target=if live{(sw as f64+sz+13.).clamp(sz,300_f64.min(available).max(sz))}else{sz};
+        let pill_x=if leftward{ix+sz-st.width}else{ix};
         let v=st.bubble(now);
-        // Organic neck: the droplet stretches out, narrows at its waist, then separates.
-        if v>0.001 && st.menu_progress<0.02 {
-            let body=layout(c,&st.reply,13.0,Some(244),Some(300));
-            let (bw,bh)=measure(body);let width=(bw as f64+28.0).clamp(100.0,272.0);
-            let height=(bh as f64+28.0).max(42.0);
-            let scale=0.16+0.84*v;let cx=right-17.0;let by=top+17.0+v*34.0;
-            let right_b=cx+(right-cx)*v;let bx=right_b-width*scale;
-            let neck=(4.0*v*(1.0-v)).max(0.0).sqrt();
+        if v>0.001 && st.menu_progress<0.02{
+            let body=layout(c,&st.reply,13.,Some(244),Some(300));
+            let (bw,bh)=measure(body);let width=(bw as f64+28.).clamp(100.,272.);
+            let height=(bh as f64+28.).max(42.);
+            let scale=0.16+0.84*v;let above=top+sz+height+14.>h as f64;
+            let target_x=(cx-width/2.).clamp(4.,(w as f64-width-4.).max(4.));
+            let bx=cx+(target_x-cx)*v-width*scale*(1.-v)*0.5;
+            let edge=if above{top}else{top+sz};
+            let by=if above{edge-height*scale-8.*v}else{edge+8.*v};
+            let by=by.clamp(4.,(h as f64-height*scale-4.).max(4.));
+            let neck=(4.*v*(1.-v)).max(0.).sqrt();
             if neck>0.01{
-                let waist=6.0+6.0*neck;let end=by+10.0*scale;
-                cairo_new_path(c);cairo_move_to(c,cx-13.0,top+24.0);
-                cairo_curve_to(c,cx-waist,top+40.0,cx-2.0*neck,end-10.0,cx-16.0*scale,end);
-                cairo_line_to(c,cx+16.0*scale,end);
-                cairo_curve_to(c,cx+2.0*neck,end-10.0,cx+waist,top+40.0,cx+13.0,top+24.0);
-                cairo_close_path(c);color(c,BG);cairo_fill(c);
+                let end=if above{by+height*scale}else{by};
+                let tx=(bx+width*scale/2.).clamp(8.,w as f64-8.);
+                cairo_new_path(c);cairo_move_to(c,cx-10.,edge);
+                cairo_curve_to(c,cx-5.,edge+(end-edge)*0.4,tx-6.,end,tx-13.*scale,end);
+                cairo_line_to(c,tx+13.*scale,end);
+                cairo_curve_to(c,tx+6.,end,cx+5.,edge+(end-edge)*0.4,cx+10.,edge);
+                cairo_close_path(c);color(c,tint(st.prefs,0.045,0.10,0.97));cairo_fill(c);
             }
             cairo_save(c);cairo_translate(c,bx,by);cairo_scale(c,scale,scale);
-            panel(c,0.0,0.0,width,height,16.0);
-            show(c,body,14.0,12.0,((v-0.42)/0.58).clamp(0.0,1.0));
+            panel(c,0.,0.,width,height,16.,st.prefs);
+            show(c,body,14.,12.,((v-0.42)/0.58).clamp(0.,1.));
             cairo_restore(c);g_object_unref(body);
         }
-        // Real small windows own the idle pill and the opened controls.
-        // On transition/while active, paint them on the pass-through canvas.
-        let small_visible=st.idle(now) && (gtk_widget_get_mapped(st.launcher)!=0||gtk_widget_get_mapped(st.menu_window)!=0);
+        let small_visible=st.idle(now)&&(gtk_widget_get_mapped(st.launcher)!=0||gtk_widget_get_mapped(st.menu_window)!=0);
         if !small_visible{
-        if st.menu_progress>0.001{menu(c,st,right,top,now);}else{
-        panel(c,x,top,st.width,34.0,17.0);
-        // Avatar stays visible in the right-hand corner while the pill expands leftward.
-        model::draw(c,right-17.0,top+18.0,10.9,st.pose(now),st.prefs);
-        if st.width>45.0{
-            cairo_save(c);rounded(c,x+7.0,top+2.0,(st.width-42.0).max(1.0),30.0,5.0);cairo_clip(c);
-            show(c,status,x+12.0,top+(34.0-sh as f64)/2.0,((st.width-42.0)/30.0).clamp(0.0,1.0));cairo_restore(c);
+            if st.menu_progress>0.001{
+                let e=settings::smooth(st.menu_progress);
+                let right=(ix+sz)*(1.-e)+(mx+MENU_W as f64)*e;
+                let top=iy*(1.-e)+my*e;
+                menu(c,st,right,top,now);
+            }else{
+                panel(c,pill_x,top,st.width,sz,sz/2.,st.prefs);
+                model::draw(c,cx,top+sz*0.53,sz*0.321,st.pose(now),st.prefs);
+                if st.width>sz+11.{
+                    let tx=if leftward{pill_x+9.}else{ix+sz+5.};
+                    cairo_save(c);rounded(c,tx,top+2.,(st.width-sz-11.).max(1.),sz-4.,5.);cairo_clip(c);
+                    show(c,status,tx+2.,top+(sz-sh as f64)/2.,((st.width-sz-11.)/30.).clamp(0.,1.));cairo_restore(c);
+                }
+            }
         }
-        }
+        if st.edit_anchor.is_some() && st.menu_open && (ix+sz<=mx||ix>=mx+MENU_W as f64||iy+sz<=my||iy>=my+MENU_H as f64){
+            panel(c,ix,iy,sz,sz,sz/2.,st.prefs);
+            model::draw(c,cx,iy+sz*0.53,sz*0.321,Pose::neutral(),st.prefs);
         }
         g_object_unref(status);
         if let Some((px,py))=st.cursor{
@@ -404,7 +448,7 @@ extern "C" fn draw(_:P,c:P,w:c_int,h:c_int,data:P){
                 cairo_save(c);cairo_translate(c,px*w as f64/W as f64,py*h as f64/H as f64);cairo_new_path(c);
                 cairo_move_to(c,0.0,0.0);cairo_line_to(c,0.0,23.0);cairo_line_to(c,7.0,17.0);
                 cairo_line_to(c,12.0,27.0);cairo_line_to(c,17.0,24.0);cairo_line_to(c,12.0,14.0);
-                cairo_line_to(c,22.0,14.0);cairo_close_path(c);color(c,PURPLE);cairo_fill_preserve(c);
+                cairo_line_to(c,22.0,14.0);cairo_close_path(c);color(c,tint(st.prefs,0.15,0.85,1.));cairo_fill_preserve(c);
                 color(c,[0.12,0.06,0.20,1.]);cairo_set_line_width(c,1.5);cairo_stroke(c);cairo_restore(c);
             }
         }
@@ -431,17 +475,35 @@ unsafe fn passthrough(widget:P)->bool {
 unsafe fn hide(w:P){if gtk_widget_get_visible(w)!=0{gtk_widget_hide(w);}}
 unsafe fn update_surfaces(st:&mut State,now:Instant)->bool{
     let idle=st.idle(now);
-    let launcher=idle&&!st.menu_open&&st.menu_progress<=0.001&&st.width<=34.15;
+    let sz=st.prefs.size();
+    let (w,h)=expected_size();
+    let(x,y,mx,my)=st.positions(w,h);
+    let geometry=(sz,x,y,mx,my);
+    if st.geometry!=Some(geometry){
+        let old=st.geometry;
+        if old.map(|g|(g.0,g.1,g.2))!=Some((sz,x,y)){
+            hide(st.launcher);
+            gtk_widget_set_size_request(st.launcher_box,sz,sz);
+            gtk_window_set_default_size(st.launcher,sz,sz);gtk_window_resize(st.launcher,sz,sz);
+            gtk_layer_set_margin(st.launcher,1,w-x-sz);gtk_layer_set_margin(st.launcher,2,y);
+        }
+        if old.map(|g|(g.3,g.4))!=Some((mx,my)){
+            hide(st.menu_window);
+            gtk_layer_set_margin(st.menu_window,1,w-mx-MENU_W);gtk_layer_set_margin(st.menu_window,2,my);
+        }
+        st.geometry=Some(geometry);st.surfaces_changed=now;
+    }
+    let launcher=idle&&!st.menu_open&&st.menu_progress<=0.001&&(st.width-sz as f64).abs()<=0.15;
     let expanded=idle&&st.menu_open&&st.menu_progress>=0.999;
     if !launcher{hide(st.launcher);}
     if !expanded{hide(st.menu_window);}
     if launcher&&gtk_widget_get_visible(st.launcher)==0{gtk_widget_show_all(st.launcher);st.surfaces_changed=now;}
     if expanded&&gtk_widget_get_visible(st.menu_window)==0{gtk_widget_show_all(st.menu_window);st.surfaces_changed=now;}
     // No interactive surface is ever as large as the desktop.
-    for (win,w,h) in [(st.launcher,34,34),(st.menu_window,MENU_W,MENU_H)]{
+    for (win,w,h) in [(st.launcher,sz,sz),(st.menu_window,MENU_W,MENU_H)]{
         if gtk_widget_get_mapped(win)!=0 {
             let aw=gtk_widget_get_allocated_width(win);let ah=gtk_widget_get_allocated_height(win);
-            if aw>w||ah>h||((aw!=w||ah!=h)&&now.saturating_duration_since(st.surfaces_changed)>Duration::from_secs(1)){
+            if (win==st.launcher&&(aw>72||ah>72))||aw>MENU_W||ah>MENU_H||((aw!=w||ah!=h)&&now.saturating_duration_since(st.surfaces_changed)>Duration::from_secs(1)){
                 hide(win);return false
             }
         }
@@ -451,9 +513,9 @@ unsafe fn update_surfaces(st:&mut State,now:Instant)->bool{
 extern "C" fn small_draw(widget:P,c:P,data:P)->B{unsafe{
     let st=&*(data as *mut State);let now=Instant::now();
     cairo_set_operator(c,1);color(c,[0.,0.,0.,0.]);cairo_paint(c);cairo_set_operator(c,2);
-    if gtk_widget_get_allocated_width(widget)==34{
-        panel(c,0.,0.,34.,34.,17.);
-        model::draw(c,17.,18.,10.9,st.pose(now),st.prefs);
+    if gtk_widget_get_allocated_width(widget)<MENU_W{
+        let sz=st.prefs.size() as f64;panel(c,0.,0.,sz,sz,sz/2.,st.prefs);
+        model::draw(c,sz/2.,sz*0.53,sz*0.321,st.pose(now),st.prefs);
     }else{
         menu(c,st,MENU_W as f64,0.,now);
     }
@@ -464,27 +526,32 @@ extern "C" fn small_mapped(_:P,canvas:P){unsafe{gtk_widget_queue_draw(canvas);}}
 extern "C" fn open_settings_signal(data:P)->B{unsafe{
     let st=&mut *(data as *mut State);
     if st.ready&&st.idle(Instant::now()){
-        st.menu_open=!st.menu_open;hide(st.launcher);hide(st.menu_window);gtk_widget_queue_draw(st.window);
+        st.edit_anchor=None;st.menu_open=!st.menu_open;hide(st.launcher);hide(st.menu_window);gtk_widget_queue_draw(st.window);
     }
 }1}
 extern "C" fn launcher_press(_:P,event:P,data:P)->B{unsafe{
     let st=&mut *(data as *mut State);let mut button=0;
     if !st.ready||!st.idle(Instant::now())||gdk_event_get_button(event,&mut button)==0||button!=1{return 0}
-    st.menu_open=true;hide(st.launcher);gtk_widget_queue_draw(st.window);
+    st.edit_anchor=None;st.menu_open=true;hide(st.launcher);gtk_widget_queue_draw(st.window);
 }1}
 extern "C" fn menu_press(_:P,event:P,data:P)->B{unsafe{
     let st=&mut *(data as *mut State);
     if !st.ready||!st.idle(Instant::now()){return 0}
     let(mut x,mut y,mut button)=(0.,0.,0);
     if gdk_event_get_button(event,&mut button)==0||button!=1||gdk_event_get_coords(event,&mut x,&mut y)==0{return 0}
-    match settings::hit(x,y,1.,true){
-        Hit::Close=>{st.menu_open=false;hide(st.menu_window);}
-        Hit::Headphones=>{st.prefs.headphones=!st.prefs.headphones;st.save_prefs();}
+    match if st.edit_anchor.is_some(){settings::edit_hit(x,y)}else{settings::hit(x,y,1.,true)}{
+        Hit::Close=>{st.edit_anchor=None;st.menu_open=false;hide(st.menu_window);}
+        Hit::Edit=>{let(w,h)=expected_size();let(_,_,mx,my)=st.positions(w,h);st.edit_anchor=Some((mx,my));}
+        Hit::Back=>{st.edit_anchor=None;}
+        Hit::Size(n)=>{st.prefs.size_index=n;st.width_target=st.prefs.size() as f64;st.width=st.width_target;st.save_prefs();}
+        Hit::Position(x,y)=>{st.prefs.pos_x=x;st.prefs.pos_y=y;st.save_prefs();}
+        Hit::MenuColor=>{st.prefs.menu_color=(st.prefs.menu_color+1)%settings::MENU_COLORS.len();st.save_prefs();}
+        Hit::Reset=>{st.prefs.size_index=0;st.prefs.pos_x=1000;st.prefs.pos_y=0;st.width_target=34.;st.width=34.;st.save_prefs();}
         Hit::Notify=>{st.prefs.auto_notify=!st.prefs.auto_notify;st.save_prefs();}
         Hit::Follow=>{if std::env::var("PIXS_BACKEND").as_deref()!=Ok("portal"){st.prefs.follow_cursor=!st.prefs.follow_cursor;st.save_prefs();}}
         Hit::Shape=>{st.prefs.shape=(st.prefs.shape+1)%3;st.save_prefs();}
-        Hit::Palette=>{st.prefs.palette=(st.prefs.palette+1)%5;st.save_prefs();}
-        Hit::Accessory=>{st.prefs.accessory=(st.prefs.accessory+1)%3;st.save_prefs();}
+        Hit::Palette=>{st.prefs.palette=(st.prefs.palette+1)%settings::PALETTE_NAMES.len();st.save_prefs();}
+        Hit::Accessory=>{st.prefs.accessory=(st.prefs.accessory+1)%settings::ACCESSORY_NAMES.len();st.save_prefs();}
         Hit::Speed(n)=>{st.prefs.speed_index=n;st.save_prefs();}
         Hit::Test(i)=>{if let Some(kind)=settings::TESTS.get(i).and_then(|(name,_)|TestKind::parse(name)){
             if st.begin_preview(kind,Instant::now()){hide(st.menu_window);hide(st.launcher);}
@@ -525,7 +592,7 @@ extern "C" fn tick(data:P)->B{
             if gtk_widget_get_mapped(st.area)!=0 && gtk_widget_get_allocated_width(st.area)==expected_w
                 && gtk_widget_get_allocated_height(st.area)==expected_h && passthrough(st.window)
                 && gtk_widget_get_mapped(st.launcher)!=0
-                && gtk_widget_get_allocated_width(st.launcher)==34 && gtk_widget_get_allocated_height(st.launcher)==34{
+                && gtk_widget_get_allocated_width(st.launcher)==st.prefs.size() && gtk_widget_get_allocated_height(st.launcher)==st.prefs.size(){
                 st.ready=true;st.input_check=now;println!("READY");let _=io::stdout().flush();
             }else if now.duration_since(st.started)>Duration::from_secs(8){
                 eprintln!("Pixs: expected monitor-sized overlay and 34x34 launcher; got {}x{} and {}x{}.",gtk_widget_get_allocated_width(st.area),gtk_widget_get_allocated_height(st.area),gtk_widget_get_allocated_width(st.launcher),gtk_widget_get_allocated_height(st.launcher));st.failed=true;st.quitting=true;
@@ -548,7 +615,7 @@ extern "C" fn tick(data:P)->B{
         if !st.reply.is_empty() && st.closing.is_none() && now>=st.close_at{st.closing=Some(now);changed=true;}
         if let Some(t)=st.closing{if now.duration_since(t).as_secs_f64()*st.speed()>=CLOSE{st.reply.clear();st.closing=None;changed=true;}}
         if st.cursor.is_some() && now>=st.cursor_until{st.cursor=None;changed=true}
-        if now>=st.act_until && !st.activity.is_empty(){st.activity.clear();st.width_target=34.0;changed=true;}
+        if now>=st.act_until && !st.activity.is_empty(){st.activity.clear();st.width_target=st.prefs.size() as f64;changed=true;}
         let dt=now.duration_since(st.last).as_secs_f64().min(0.1);st.last=now;
         let speed=st.speed();
         let old=st.width;st.width=approach(st.width,st.width_target,dt*speed);
@@ -569,11 +636,13 @@ extern "C" fn tick(data:P)->B{
             st.idle_blink=Some(now);st.next_blink=now+Duration::from_millis(3300+st.seed%3200);changed=true;
             st.seed=st.seed.wrapping_mul(6364136223846793005).wrapping_add(1).max(1);
         }
+        st.theme_enable.store(st.prefs.needs_wallpaper(),Ordering::Relaxed);
+        while let Ok(rgb)=st.theme_rx.try_recv(){if st.prefs.wallpaper!=rgb{st.prefs.wallpaper=rgb;changed=true;}}
         let follow=st.prefs.follow_cursor&&st.idle(now)&&!st.menu_open&&st.menu_progress<0.01;
         st.gaze_enable.store(follow,Ordering::Relaxed);
         while let Ok((x,y))=st.gaze_rx.try_recv(){if follow{
-            st.gaze_target=(((x-(W as f64-MARGIN_RIGHT as f64-17.))/850.).clamp(-1.,1.)*0.49,
-                ((y-(MARGIN_TOP as f64+18.))/650.).clamp(-1.,1.)*0.34);
+            let (ix,iy,_,_)=st.positions(expected_w,expected_h);let sz=st.prefs.size() as f64;
+            st.gaze_target=(((x-ix as f64-sz/2.)/850.).clamp(-1.,1.)*0.49,((y-iy as f64-sz/2.)/650.).clamp(-1.,1.)*0.34);
             st.gaze_last=now;
         }}
         if !follow||now.saturating_duration_since(st.gaze_last)>Duration::from_secs(2){st.gaze_target=(0.,0.);}
@@ -658,11 +727,16 @@ fn run()->Result<(),String>{
         gtk_layer_init_for_window(window);gtk_layer_set_namespace(window,cs("pixs-desktop").as_ptr());
         gtk_layer_set_layer(window,3);gtk_layer_set_keyboard_mode(window,0);gtk_layer_set_exclusive_zone(window,-1);
         for edge in 0..4{gtk_layer_set_anchor(window,edge,1);}
-        let (launcher,launcher_box)=small_window(visual,34,34,"pixs-launcher");
+        let prefs=Prefs::load();let sz=prefs.size();
+        let (launcher,launcher_box)=small_window(visual,sz,sz,"pixs-launcher");
+        let (w,h)=expected_size();let(x,y,mx,my)=settings::placement(prefs,w,h);
+        gtk_layer_set_margin(launcher,1,w-x-sz);gtk_layer_set_margin(launcher,2,y);
         let (menu_window,menu_box)=small_window(visual,MENU_W,MENU_H,"pixs-settings");
+        gtk_layer_set_margin(menu_window,1,w-mx-MENU_W);gtk_layer_set_margin(menu_window,2,my);
+        let(theme_enable,theme_rx)=theme::worker();
         let (gaze_enable,gaze_rx)=gaze::worker();
         let main=g_main_loop_new(ptr::null_mut(),0);let now=Instant::now();
-        let state=Box::new(State{window,area,launcher,menu_window,main,rx,started:now,last:now,input_check:now,ready:false,quitting:false,failed:false,activity:String::new(),act_until:now,width:34.0,width_target:34.0,reply:String::new(),opened:now,close_at:now,closing:None,cursor:None,cursor_until:now,reaction:None,celebration:None,variant:0,seed:(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64).max(1),next_blink:now+Duration::from_secs(3),idle_blink:None,prefs:Prefs::load(),menu_open:false,menu_progress:0.,ack:false,save_failed:false,preview:None,gaze_enable,gaze_rx,gaze_target:(0.,0.),gaze_pose:(0.,0.),gaze_last:now,surfaces_changed:now});
+        let state=Box::new(State{window,area,launcher,launcher_box,menu_window,main,rx,started:now,last:now,input_check:now,ready:false,quitting:false,failed:false,activity:String::new(),act_until:now,width:sz as f64,width_target:sz as f64,reply:String::new(),opened:now,close_at:now,closing:None,cursor:None,cursor_until:now,reaction:None,celebration:None,variant:0,seed:(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64).max(1),next_blink:now+Duration::from_secs(3),idle_blink:None,prefs,edit_anchor:None,geometry:Some((sz,x,y,mx,my)),theme_enable,theme_rx,menu_open:false,menu_progress:0.,ack:false,save_failed:false,preview:None,gaze_enable,gaze_rx,gaze_target:(0.,0.),gaze_pose:(0.,0.),gaze_last:now,surfaces_changed:now});
         let data=Box::into_raw(state) as P;
         // GTK3's callbacks take the borrowed Cairo context from the window draw.
         g_signal_connect_data(window,cs("realize").as_ptr(),mapped as *const () as *const c_void,data,ptr::null_mut(),0);

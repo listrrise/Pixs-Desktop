@@ -116,10 +116,10 @@ fn star(out:&mut Vec<Face>,x:f64,y:f64,z:f64,r:f64,blink:f64){
     out.push(Face{points,normal:V(0.,0.,1.),rgb:[1.,1.,1.],shiny:0.});
 }
 pub unsafe fn draw(c:P,cx:f64,cy:f64,size:f64,pose:Pose,prefs:crate::settings::Prefs){
-    let headphones=prefs.headphones;
+    let headphones=prefs.accessory==3;
     let mut mesh=Vec::with_capacity(1500);
     let (power,roll)=match prefs.shape{1=>(1.0,0.),2=>(0.43,0.),_=>(0.43,0.67)};
-    let rgb=match prefs.palette{1=>[0.18,0.65,0.95],2=>[0.95,0.30,0.57],3=>[0.14,0.80,0.55],4=>[0.99,0.67,0.21],_=>[0.60,0.28,0.96]};
+    let rgb=prefs.avatar_color();
     ellipsoid(&mut mesh,V(0.,-0.08,0.),V(0.86,0.91,0.68),power,rgb,0.30,36,24,roll);
     match prefs.accessory{
         1=>{for side in [-1.,1.]{ellipsoid(&mut mesh,V(side*0.67,0.77,0.24),V(0.24,0.32,0.18),0.75,rgb,0.2,16,12,side*0.3);}},

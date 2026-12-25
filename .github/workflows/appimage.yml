@@ -19,7 +19,8 @@ jobs:
         run: |
           cargo test --offline --locked
           /usr/bin/python3 bridge.py --self-test
-          /usr/bin/python3 -m py_compile bridge.py kde_portal.py wizard.py
+          /usr/bin/python3 -m py_compile bridge.py kde_portal.py wizard.py local_ai.py wallpaper.py
+          /usr/bin/python3 -m unittest -v test_local_ai.py
       - name: Download official AppImage packaging tool
         run: |
           mkdir -p "$RUNNER_TEMP/pixs-bin"
@@ -38,7 +39,7 @@ jobs:
   release:
     name: Publish preview to GitHub Releases
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish Pixs Desktop 1.4.0 Preview AppImage'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish Pixs Desktop 1.4.1 Preview AppImage'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -52,11 +53,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          asset=release/Pixs-Desktop-1.4.0-x86_64.AppImage
+          asset=release/Pixs-Desktop-1.4.1-x86_64.AppImage
           test -s "$asset"
-          gh release create v1.4.0-preview "$asset" \
+          gh release create v1.4.1-preview "$asset" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --prerelease \
-            --title "Pixs Desktop 1.4.0 Preview" \
-            --notes "Экспериментальная поддержка KDE Plasma Wayland, мастер настройки, интеграция SentinelX и Ollama, персонализация Пикса. Тесты Rust/Python пройдены в CI. Для запуска AppImage необходимы системные зависимости из README. Реальная работа KDE ещё требует проверки. Полный список изменений: CHANGELOG.md."
+            --title "Pixs Desktop 1.4.1 Preview" \
+            --notes "Поддержка llama.cpp, редактор размера и положения, аксессуары, адаптация цветов меню и Пикса под обои. Для запуска AppImage необходимы системные зависимости из README. Реальная работа Wayland и KDE требует проверки."
