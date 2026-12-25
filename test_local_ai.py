@@ -30,6 +30,15 @@ class TestLocalAI(unittest.TestCase):
             self.assertEqual(local_ai.chat({"model":"legacy"},"system","question","abc")["reply"],"hi")
             self.assertEqual(local_ai.chat({"backend":"llama.cpp","model":"gguf","vision":True},"system","question","abc")["reply"],"hi")
             with self.assertRaises(ValueError):local_ai.chat({"backend":"llama.cpp","model":"text"},"s","q","abc")
+    def test_display_and_history(self):
+        self.assertEqual(local_ai.display_name("/home/user/ai/Qwen3.5-9B-Q4_K_M.gguf"),"Qwen3.5-9B-Q4_K_M")
+        history=[{"role":"user","content":"first"},{"role":"assistant","content":"previous"}]
+        with patch("local_ai.request",return_value={"choices":[{"message":{"content":'{"reply":"hi","action":null}'}}]}) as request:
+            local_ai.chat({"backend":"llama.cpp","model":"/models/q.gguf"},"system","question",history=history)
+        payload=request.call_args.args[2]
+        self.assertEqual(payload["model"],"/models/q.gguf")
+        self.assertEqual(payload["messages"][1:3],history)
+        self.assertEqual(payload["messages"][-1]["content"],"question")
     def test_loopback_restrictions(self):
         for value in ("http://example.com",0,65536,True,"1/abc"):
             with self.assertRaises(ValueError):local_ai.port_number(value)

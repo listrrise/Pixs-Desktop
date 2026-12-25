@@ -1,7 +1,8 @@
 //! Pixs native GTK3/Wayland layer-shell renderer, no Cargo dependencies.
 //! The existing restricted desktop bridge supplies bounded line messages over stdin.
-use std::{ffi::{c_char,c_int,c_uint,c_void,CString}, io::{self,BufRead,Write}, ptr,
+use std::{ffi::{c_char,c_int,c_uint,c_void,CString,CStr}, io::{self,BufRead,Write}, ptr,
           sync::mpsc::{self,Receiver}, thread, time::{Duration,Instant}};
+use std::os::unix::{io::FromRawFd,net::UnixDatagram};
 mod model;
 mod settings;
 mod gaze;
@@ -45,6 +46,21 @@ extern "C" {
     fn gtk_window_set_accept_focus(w:P,b:B);
     fn gtk_window_set_focus_on_map(w:P,b:B);
     fn gtk_container_add(w:P,child:P);
+    fn gtk_overlay_new()->P;
+    fn gtk_overlay_add_overlay(overlay:P,child:P);
+    fn gtk_entry_new()->P;
+    fn gtk_entry_get_text(w:P)->*const c_char;
+    fn gtk_entry_set_text(w:P,text:*const c_char);
+    fn gtk_entry_set_placeholder_text(w:P,text:*const c_char);
+    fn gtk_entry_set_max_length(w:P,len:c_int);
+    fn gtk_entry_set_width_chars(w:P,len:c_int);
+    fn gtk_widget_set_halign(w:P,align:c_int);
+    fn gtk_widget_set_valign(w:P,align:c_int);
+    fn gtk_widget_set_margin_start(w:P,margin:c_int);
+    fn gtk_widget_set_margin_top(w:P,margin:c_int);
+    fn gtk_widget_set_no_show_all(w:P,b:B);
+    fn gtk_widget_show(w:P);
+    fn gtk_window_set_focus(w:P,focus:P);
     fn gtk_widget_show_all(w:P);
     fn gtk_widget_hide(w:P);
     fn gtk_widget_get_visible(w:P)->B;
@@ -168,7 +184,7 @@ impl Preview{
         false
     }
 }
-enum Event {Move(f64,f64), Activity(String,u64), Reply(String,u64), React(Reaction), ReactEnd, Done(String,u64,bool,bool), Test(TestKind), Clear, Quit}
+enum Event {Chat(String,String), Move(f64,f64), Activity(String,u64), Reply(String,u64), React(Reaction), ReactEnd, Done(String,u64,bool,bool), Test(TestKind), Clear, Quit}
 fn event(line:&str)->Option<Event>{
     let mut p=line.split_whitespace();
     match p.next()?{
@@ -177,14 +193,26 @@ fn event(line:&str)->Option<Event>{
         "ACT"|"REPLY"|"DONE"|"FAIL"|"FINISH"=>{let op=line.split_whitespace().next()?;let n=p.next()?.parse::<u64>().ok()?;let s=decode_hex(p.next()?)?;
             if n==0||n>120||s.is_empty()||p.next().is_some(){return None}
             match op {"ACT"=>Some(Event::Activity(s,n)),"DONE"=>Some(Event::Done(s,n,true,true)),"FAIL"=>Some(Event::Done(s,n,false,true)),"FINISH"=>Some(Event::Done(s,n,true,false)),_=>Some(Event::Reply(s,n))}},
+        "CHAT_REPLY"|"CHAT_ERROR"|"CHAT_EXEC"|"CHAT_PENDING"=>{let op=line.split_whitespace().next()?.to_string();let msg=decode_hex(p.next()?)?;if p.next().is_some()||msg.is_empty(){None}else{Some(Event::Chat(op,msg))}},
         "REACT"=>{let r=Reaction::parse(p.next()?)?;if p.next().is_some(){None}else{Some(Event::React(r))}},
         "END"=>if p.next().is_none(){Some(Event::ReactEnd)}else{None},
         "TEST"=>{let kind=TestKind::parse(p.next()?)?;if p.next().is_some(){None}else{Some(Event::Test(kind))}},
         "CLEAR"=>Some(Event::Clear),"QUIT"=>Some(Event::Quit),_=>None
     }
 }
+struct Chat {
+    socket:UnixDatagram, model:String, vision:bool, capture:bool, page:bool, busy:bool,
+    pending:Option<String>, entries:Vec<(String,String)>, selected:usize, entry:P,
+}
+impl Chat {
+    fn send(&self,msg:&str)->bool{self.socket.send(msg.as_bytes()).is_ok()}
+    fn remember(&mut self,question:String){self.entries.push((question,String::new()));if self.entries.len()>12{self.entries.remove(0);}self.selected=self.entries.len()-1;}
+    fn answer(&mut self,msg:String){if let Some(last)=self.entries.last_mut(){last.1=msg;}self.selected=self.entries.len().saturating_sub(1);}
+}
+fn hex(s:&str)->String{s.as_bytes().iter().map(|b|format!("{:02x}",b)).collect::<Vec<_>>().join("")}
 struct State {
     window:P, area:P, launcher:P, launcher_box:P, menu_window:P, main:P, rx:Receiver<Event>,
+    chat:Option<Chat>,
     started:Instant, last:Instant, input_check:Instant, ready:bool, quitting:bool, failed:bool,
     activity:String, act_until:Instant, width:f64, width_target:f64,
     reply:String, opened:Instant, close_at:Instant, closing:Option<Instant>,
@@ -220,6 +248,16 @@ impl State {
     }
     fn apply(&mut self, ev:Event, now:Instant){
         match ev {
+            Event::Chat(kind,msg)=>{
+                if let Some(ch)=self.chat.as_mut(){
+                    ch.busy=false;ch.page=true;self.act_until=now;self.activity.clear();self.width_target=self.prefs.size() as f64;
+                    if kind=="CHAT_PENDING"{ch.pending=Some(msg);self.reaction=None;self.menu_open=true;}
+                    else{
+                        ch.pending=None;ch.answer(msg.clone());
+                        if kind!="CHAT_EXEC"{self.open_reply(msg,5,now);}
+                    }
+                }
+            }
             Event::Move(x,y)=>{self.cursor=Some((x,y));self.cursor_until=now+Duration::from_secs(8);}
             Event::Activity(msg,n)=>{self.edit_anchor=None;self.preview=None;self.activity=msg;self.act_until=now+Duration::from_secs(n);self.menu_open=false;}
             Event::Reply(msg,n)=>{self.preview=None;self.open_reply(msg,n,now);self.act_until=now;}
@@ -315,11 +353,43 @@ unsafe fn menu(c:P,st:&State,right:f64,top:f64,now:Instant){
     let a=settings::smooth(((e-0.58)/0.42).clamp(0.,1.));
     if a>0.001{
         rounded(c,left+13.,top+13.,94.,394.,14.);color(c,tint(st.prefs,0.07,0.22,0.55*a));cairo_fill(c);
-        label(c,if st.edit_anchor.is_some(){"Редактирование"}else{"Настройки"},15.,left+123.,top+14.,a);
+        let chat_page=st.chat.as_ref().map(|ch|ch.page).unwrap_or(false)&&st.edit_anchor.is_none();
+        label(c,if chat_page{"Пикс"}else if st.edit_anchor.is_some(){"Редактирование"}else{"Настройки"},15.,left+123.,top+14.,a);
         let x1=left+317.;let y1=top+22.;color(c,[0.78,0.74,0.85,a]);cairo_set_line_width(c,1.8);
         cairo_move_to(c,x1-4.,y1-4.);cairo_line_to(c,x1+4.,y1+4.);
         cairo_move_to(c,x1+4.,y1-4.);cairo_line_to(c,x1-4.,y1+4.);cairo_stroke(c);
-        if st.edit_anchor.is_some(){
+        if let Some(ch)=st.chat.as_ref(){
+            if st.edit_anchor.is_none(){
+                rounded(c,left+20.,top+32.,80.,29.,9.);color(c,tint(st.prefs,0.10,0.34,a));cairo_fill(c);
+                label(c,if chat_page{"Настройки"}else{"Чат"},11.,left+28.,top+40.,a);
+            }
+            if chat_page{
+                let l=layout(c,&ch.model,10.,Some(190),Some(18));show(c,l,left+123.,top+39.,a*0.68);g_object_unref(l);
+                if let Some(ref proposal)=ch.pending{
+                    label(c,"Разрешить действие?",13.,left+123.,top+70.,a);
+                    let l=layout(c,proposal,12.,Some(191),Some(244));show(c,l,left+127.,top+96.,a);g_object_unref(l);
+                    for (x,name) in [(123.,"Отмена"),(226.,"Разрешить")]{
+                        rounded(c,left+x,top+365.,97.,34.,9.);color(c,tint(st.prefs,0.12,if x>200.{0.75}else{0.25},a));cairo_fill(c);
+                        label(c,name,12.,left+x+9.,top+374.,a);
+                    }
+                }else{
+                    if let Some((q,r))=ch.entries.get(ch.selected){
+                        rounded(c,left+123.,top+68.,200.,70.,10.);color(c,tint(st.prefs,0.10,0.35,a));cairo_fill(c);
+                        let l=layout(c,q,12.,Some(184),Some(54));show(c,l,left+131.,top+77.,a);g_object_unref(l);
+                        let l=layout(c,r,12.,Some(191),Some(145));show(c,l,left+127.,top+153.,a);g_object_unref(l);
+                        label(c,&format!("‹   {} / {}   ›",ch.selected+1,ch.entries.len()),11.,left+166.,top+301.,a*0.8);
+                    }else{
+                        let l=layout(c,"Привет! Что будем делать?",14.,Some(186),None);show(c,l,left+127.,top+92.,a);g_object_unref(l);
+                    }
+                    if ch.vision{label(c,"Снимок экрана",11.,left+123.,top+327.,a);toggle(c,left+286.,top+322.,ch.capture,a,st.prefs);}
+                    rounded(c,left+123.,top+347.,200.,35.,9.);color(c,tint(st.prefs,0.10,0.26,a));cairo_fill(c);
+                    rounded(c,left+123.,top+386.,200.,27.,8.);color(c,tint(st.prefs,0.10,0.64,a));cairo_fill(c);
+                    label(c,"Отправить  ↵",12.,left+178.,top+391.,a);
+                }
+            }
+        }
+        if chat_page {
+        }else if st.edit_anchor.is_some(){
             label(c,"Размер",13.,left+123.,top+49.,a);
             label(c,&format!("{} px",st.prefs.size()),12.,left+278.,top+49.,a);
             rounded(c,left+132.,top+92.,180.,4.,2.);color(c,tint(st.prefs,0.15,0.35,a));cairo_fill(c);
@@ -499,6 +569,16 @@ unsafe fn update_surfaces(st:&mut State,now:Instant)->bool{
     if !expanded{hide(st.menu_window);}
     if launcher&&gtk_widget_get_visible(st.launcher)==0{gtk_widget_show_all(st.launcher);st.surfaces_changed=now;}
     if expanded&&gtk_widget_get_visible(st.menu_window)==0{gtk_widget_show_all(st.menu_window);st.surfaces_changed=now;}
+    if let Some(ch)=st.chat.as_ref(){
+        let show=expanded&&ch.page&&st.edit_anchor.is_none()&&!ch.busy&&ch.pending.is_none();
+        if show&&gtk_widget_get_visible(ch.entry)==0{
+            gtk_layer_set_keyboard_mode(st.menu_window,2);gtk_window_set_accept_focus(st.menu_window,1);
+            gtk_widget_show(ch.entry);
+        }else if !show&&gtk_widget_get_visible(ch.entry)!=0{
+            gtk_window_set_focus(st.menu_window,ptr::null_mut());gtk_widget_hide(ch.entry);
+            gtk_layer_set_keyboard_mode(st.menu_window,0);gtk_window_set_accept_focus(st.menu_window,0);
+        }
+    }
     // No interactive surface is ever as large as the desktop.
     for (win,w,h) in [(st.launcher,sz,sz),(st.menu_window,MENU_W,MENU_H)]{
         if gtk_widget_get_mapped(win)!=0 {
@@ -518,6 +598,7 @@ extern "C" fn small_draw(widget:P,c:P,data:P)->B{unsafe{
         model::draw(c,sz/2.,sz*0.53,sz*0.321,st.pose(now),st.prefs);
     }else{
         menu(c,st,MENU_W as f64,0.,now);
+        if st.chat.is_some(){return 0}
     }
 }1}
 extern "C" fn small_mapped(_:P,canvas:P){unsafe{gtk_widget_queue_draw(canvas);}}
@@ -534,11 +615,43 @@ extern "C" fn launcher_press(_:P,event:P,data:P)->B{unsafe{
     if !st.ready||!st.idle(Instant::now())||gdk_event_get_button(event,&mut button)==0||button!=1{return 0}
     st.edit_anchor=None;st.menu_open=true;hide(st.launcher);gtk_widget_queue_draw(st.window);
 }1}
+unsafe fn chat_submit(st:&mut State){
+    if let Some(ch)=st.chat.as_mut(){
+        if ch.busy||ch.pending.is_some()||!ch.page{return}
+        let raw=gtk_entry_get_text(ch.entry);if raw.is_null(){return}
+        let question=CStr::from_ptr(raw).to_string_lossy().trim().to_string();
+        if question.is_empty()||question.chars().count()>600{return}
+        if ch.send(&format!("ASK {} {}",if ch.capture{1}else{0},hex(&question))){
+            ch.remember(question);ch.busy=true;ch.capture=false;gtk_entry_set_text(ch.entry,cs("").as_ptr());
+            st.menu_open=false;st.activity="Думаю…".into();st.act_until=Instant::now()+Duration::from_secs(122);
+            hide(st.menu_window);
+        }
+    }
+}
+extern "C" fn chat_activate(_:P,data:P){unsafe{chat_submit(&mut *(data as *mut State));}}
 extern "C" fn menu_press(_:P,event:P,data:P)->B{unsafe{
     let st=&mut *(data as *mut State);
     if !st.ready||!st.idle(Instant::now()){return 0}
     let(mut x,mut y,mut button)=(0.,0.,0);
     if gdk_event_get_button(event,&mut button)==0||button!=1||gdk_event_get_coords(event,&mut x,&mut y)==0{return 0}
+    if let Some(ch)=st.chat.as_mut(){
+        if st.edit_anchor.is_none(){
+            if x>=20.&&x<=100.&&y>=32.&&y<=61.{ch.page=!ch.page;gtk_widget_queue_draw(st.menu_window);return 1}
+            if ch.page{
+                if x>=305.&&y<=40.{st.menu_open=false;hide(st.menu_window);}
+                else if ch.pending.is_some()&&y>=365.&&y<=399.&&x>=123.&&x<=323.{
+                    if ch.send(if x>=226.{"APPROVE"}else{"REJECT"}){ch.pending=None;ch.busy=true;st.menu_open=false;st.activity="Выполняю…".into();st.act_until=Instant::now()+Duration::from_secs(30);hide(st.menu_window);}
+                }else if ch.pending.is_none(){
+                    if y>=298.&&y<=320.&&x>=123.&&x<=323.&&!ch.entries.is_empty(){
+                        if x<220.{ch.selected=ch.selected.saturating_sub(1)}else{ch.selected=(ch.selected+1).min(ch.entries.len()-1)}
+                    }else if ch.vision&&y>=321.&&y<=344.&&x>=123.&&x<=323.{ch.capture=!ch.capture;}
+                    else if y>=386.&&y<=413.&&x>=123.&&x<=323.{chat_submit(st);}
+                    else if y>=347.&&y<=382.&&x>=123.&&x<=323.{return 0}
+                }
+                gtk_widget_queue_draw(st.menu_window);return 1
+            }
+        }
+    }
     match if st.edit_anchor.is_some(){settings::edit_hit(x,y)}else{settings::hit(x,y,1.,true)}{
         Hit::Close=>{st.edit_anchor=None;st.menu_open=false;hide(st.menu_window);}
         Hit::Edit=>{let(w,h)=expected_size();let(_,_,mx,my)=st.positions(w,h);st.edit_anchor=Some((mx,my));}
@@ -560,7 +673,7 @@ extern "C" fn menu_press(_:P,event:P,data:P)->B{unsafe{
     }
     gtk_widget_queue_draw(st.window);gtk_widget_queue_draw(st.menu_window);
 }1}
-unsafe fn small_window(visual:P,w:i32,h:i32,name:&str)->(P,P){
+unsafe fn small_window(visual:P,w:i32,h:i32,name:&str,entry:P)->(P,P){
     let window=gtk_window_new(0);let eventbox=gtk_event_box_new();let child=gtk_drawing_area_new();
     gtk_widget_set_name(window,cs("pixs-overlay").as_ptr());gtk_window_set_title(window,cs(name).as_ptr());
     gtk_window_set_decorated(window,0);gtk_window_set_resizable(window,0);
@@ -574,9 +687,17 @@ unsafe fn small_window(visual:P,w:i32,h:i32,name:&str)->(P,P){
     gtk_layer_set_layer(window,3);gtk_layer_set_keyboard_mode(window,0);gtk_layer_set_exclusive_zone(window,-1);
     gtk_layer_set_anchor(window,1,1);gtk_layer_set_anchor(window,2,1);
     gtk_layer_set_margin(window,1,MARGIN_RIGHT);gtk_layer_set_margin(window,2,MARGIN_TOP);
-    gtk_event_box_set_visible_window(eventbox,1);gtk_event_box_set_above_child(eventbox,1);
+    gtk_event_box_set_visible_window(eventbox,1);gtk_event_box_set_above_child(eventbox,if entry.is_null(){1}else{0});
     gtk_widget_add_events(eventbox,1<<8);gtk_widget_add_events(window,1<<8);
-    gtk_container_add(eventbox,child);gtk_container_add(window,eventbox);
+    if entry.is_null(){gtk_container_add(eventbox,child);}
+    else{
+        let overlay=gtk_overlay_new();gtk_container_add(overlay,child);gtk_overlay_add_overlay(overlay,entry);
+        gtk_widget_set_halign(entry,1);gtk_widget_set_valign(entry,1);
+        gtk_widget_set_margin_start(entry,125);gtk_widget_set_margin_top(entry,349);
+        gtk_widget_set_size_request(entry,196,31);gtk_widget_set_no_show_all(entry,1);
+        gtk_container_add(eventbox,overlay);
+    }
+    gtk_container_add(window,eventbox);
     (window,eventbox)
 }
 extern "C" fn mapped(widget:P,_data:P){unsafe{passthrough(widget);}}
@@ -713,7 +834,7 @@ fn run()->Result<(),String>{
         let visual=gdk_screen_get_rgba_visual(screen);
         if visual.is_null(){return Err("No RGBA visual; refusing to cover your desktop".into())}
         let provider=gtk_css_provider_new();
-        let css=cs("window#pixs-overlay, window#pixs-overlay.background, window#pixs-overlay:backdrop, window#pixs-overlay *, drawingarea#pixs-canvas { background: transparent; background-color: rgba(0,0,0,0); background-image: none; box-shadow: none; border-style: none; }");
+        let css=cs("window#pixs-overlay, window#pixs-overlay.background, window#pixs-overlay:backdrop, window#pixs-overlay *, drawingarea#pixs-canvas { background: transparent; background-color: rgba(0,0,0,0); background-image: none; box-shadow: none; border-style: none; } window#pixs-overlay entry#pixs-chat-entry { color: #f5efff; caret-color: #f5efff; padding: 2px 6px; min-height: 24px; } window#pixs-overlay entry#pixs-chat-entry selection { background-color: #7354a4; color: white; }");
         gtk_css_provider_load_from_data(provider,css.as_ptr(),-1,ptr::null_mut());
         gtk_style_context_add_provider_for_screen(screen,provider,1000);g_object_unref(provider);
         let window=gtk_window_new(0);let area=gtk_drawing_area_new();
@@ -728,16 +849,24 @@ fn run()->Result<(),String>{
         gtk_layer_set_layer(window,3);gtk_layer_set_keyboard_mode(window,0);gtk_layer_set_exclusive_zone(window,-1);
         for edge in 0..4{gtk_layer_set_anchor(window,edge,1);}
         let prefs=Prefs::load();let sz=prefs.size();
-        let (launcher,launcher_box)=small_window(visual,sz,sz,"pixs-launcher");
+        let (launcher,launcher_box)=small_window(visual,sz,sz,"pixs-launcher",ptr::null_mut());
         let (w,h)=expected_size();let(x,y,mx,my)=settings::placement(prefs,w,h);
         gtk_layer_set_margin(launcher,1,w-x-sz);gtk_layer_set_margin(launcher,2,y);
-        let (menu_window,menu_box)=small_window(visual,MENU_W,MENU_H,"pixs-settings");
+        let chat=std::env::var("PIXS_CHAT_FD").ok().and_then(|v|v.parse::<i32>().ok()).filter(|v|*v>=3).map(|fd|{
+            let entry=gtk_entry_new();gtk_widget_set_name(entry,cs("pixs-chat-entry").as_ptr());gtk_entry_set_width_chars(entry,14);
+            gtk_entry_set_max_length(entry,600);gtk_entry_set_placeholder_text(entry,cs("Сообщение…").as_ptr());
+            Chat{socket:UnixDatagram::from_raw_fd(fd),model:std::env::var("PIXS_CHAT_MODEL").unwrap_or_else(|_|"Локальная модель".into()),vision:std::env::var("PIXS_CHAT_VISION").as_deref()==Ok("1"),capture:false,page:true,busy:false,pending:None,entries:Vec::new(),selected:0,entry}
+        });
+        let (menu_window,menu_box)=small_window(visual,MENU_W,MENU_H,"pixs-settings",chat.as_ref().map(|ch|ch.entry).unwrap_or(ptr::null_mut()));
         gtk_layer_set_margin(menu_window,1,w-mx-MENU_W);gtk_layer_set_margin(menu_window,2,my);
         let(theme_enable,theme_rx)=theme::worker();
         let (gaze_enable,gaze_rx)=gaze::worker();
         let main=g_main_loop_new(ptr::null_mut(),0);let now=Instant::now();
-        let state=Box::new(State{window,area,launcher,launcher_box,menu_window,main,rx,started:now,last:now,input_check:now,ready:false,quitting:false,failed:false,activity:String::new(),act_until:now,width:sz as f64,width_target:sz as f64,reply:String::new(),opened:now,close_at:now,closing:None,cursor:None,cursor_until:now,reaction:None,celebration:None,variant:0,seed:(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64).max(1),next_blink:now+Duration::from_secs(3),idle_blink:None,prefs,edit_anchor:None,geometry:Some((sz,x,y,mx,my)),theme_enable,theme_rx,menu_open:false,menu_progress:0.,ack:false,save_failed:false,preview:None,gaze_enable,gaze_rx,gaze_target:(0.,0.),gaze_pose:(0.,0.),gaze_last:now,surfaces_changed:now});
+        let state=Box::new(State{window,area,launcher,launcher_box,menu_window,main,rx,chat,started:now,last:now,input_check:now,ready:false,quitting:false,failed:false,activity:String::new(),act_until:now,width:sz as f64,width_target:sz as f64,reply:String::new(),opened:now,close_at:now,closing:None,cursor:None,cursor_until:now,reaction:None,celebration:None,variant:0,seed:(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64).max(1),next_blink:now+Duration::from_secs(3),idle_blink:None,prefs,edit_anchor:None,geometry:Some((sz,x,y,mx,my)),theme_enable,theme_rx,menu_open:false,menu_progress:0.,ack:false,save_failed:false,preview:None,gaze_enable,gaze_rx,gaze_target:(0.,0.),gaze_pose:(0.,0.),gaze_last:now,surfaces_changed:now});
         let data=Box::into_raw(state) as P;
+        if let Some(ch)=(&*(data as *mut State)).chat.as_ref(){
+            g_signal_connect_data(ch.entry,cs("activate").as_ptr(),chat_activate as *const () as *const c_void,data,ptr::null_mut(),0);
+        }
         // GTK3's callbacks take the borrowed Cairo context from the window draw.
         g_signal_connect_data(window,cs("realize").as_ptr(),mapped as *const () as *const c_void,data,ptr::null_mut(),0);
         g_signal_connect_data(window,cs("map").as_ptr(),mapped as *const () as *const c_void,data,ptr::null_mut(),0);
@@ -765,6 +894,7 @@ fn main(){ if let Err(e)=run(){eprintln!("Pixs: {e}");std::process::exit(1)} }
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn chat_protocol(){assert!(matches!(event("CHAT_REPLY 6869"),Some(Event::Chat(_,s)) if s=="hi"));assert!(event("CHAT_PENDING zz").is_none());assert!(event("CHAT_REPLY 41 extra").is_none());assert_eq!(hex("hi"),"6869");}
     #[test]fn events(){assert!(matches!(event("MOVE 1 2"),Some(Event::Move(_, _))));assert!(event("MOVE -1 0").is_none());assert!(event("REPLY 5 d09f").is_some());assert!(event("REPLY 0 41").is_none());assert!(event("ACT 5 zz").is_none());assert!(event("EXEC 5 41").is_none());assert!(matches!(event("REACT click"),Some(Event::React(Reaction::Click))));assert!(matches!(event("DONE 5 41"),Some(Event::Done(_,5,true,true))));assert!(matches!(event("FAIL 5 41"),Some(Event::Done(_,5,false,true))));assert!(matches!(event("FINISH 5 41"),Some(Event::Done(_,5,true,false))));assert!(event("REACT exec").is_none());assert!(matches!(event("END"),Some(Event::ReactEnd)));}
     #[test]fn preview_sequence(){
         let start=Instant::now();let kind=TestKind::Action(Reaction::Click);

@@ -66,7 +66,10 @@ def discover(llama_port=8080):
             errors.append(f"{LABELS[backend]} :{port}: {e}")
     return items, errors
 
-def chat(p, system, question, screenshot=None):
+def display_name(model):
+    return model.replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".gguf") or "Локальная модель"
+
+def chat(p, system, question, screenshot=None, history=()):
     p = profile(p)
     user = {"role": "user", "content": question}
     if screenshot:
@@ -78,7 +81,7 @@ def chat(p, system, question, screenshot=None):
             user["content"] = [{"type": "text", "text": question},
                                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,"+screenshot}}]
     payload = {"model": p["model"], "stream": False,
-               "messages": [{"role": "system", "content": system}, user]}
+               "messages": [{"role": "system", "content": system}, *list(history)[-10:], user]}
     if p["backend"] == "ollama":
         payload["format"] = "json"
         text = request(p["port"], "/api/chat", payload, timeout=120)["message"]["content"]
