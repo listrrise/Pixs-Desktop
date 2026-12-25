@@ -1,6 +1,6 @@
 [package]
 name = "pixs-ui"
-version = "1.4.4"
+version = "1.4.5"
 edition = "2021"
 publish = false
 [profile.release]

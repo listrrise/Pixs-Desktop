@@ -28,6 +28,40 @@ class TestKdePortal(unittest.TestCase):
         self.assertEqual(args[:4],(k.BUS,k.PATH,"org.freedesktop.DBus.Introspectable","Introspect"))
         bus.call_sync.return_value=k.V("(s)",("<node/>",))
         with self.assertRaises(RuntimeError):k.require_interfaces(bus)
+    def test_shortcut_keycodes_and_release(self):
+        from unittest.mock import Mock,patch
+        k=self.k
+        import bridge
+        for key in bridge.KEYS|set("abcdefghijklmnopqrstuvwxyz0123456789"):
+            self.assertTrue(k.shortcut_events(key))
+        self.assertEqual(k.shortcut_events("Ctrl+T"),[29,20])
+        self.assertEqual(k.shortcut_events("Ctrl+Shift+Tab"),[29,42,15])
+        portal=k.Portal.__new__(k.Portal);portal.held_keys=[];portal.alive=Mock(return_value=True)
+        portal.call=Mock()
+        with patch("kde_portal.time.sleep"):
+            portal.key("Ctrl+T")
+        self.assertEqual([x.args for x in portal.call.call_args_list],[
+            ("NotifyKeyboardKeycode","iu",29,1),("NotifyKeyboardKeycode","iu",20,1),
+            ("NotifyKeyboardKeycode","iu",20,0),("NotifyKeyboardKeycode","iu",29,0)])
+        self.assertFalse(portal.held_keys)
+    def test_release_survives_failed_events(self):
+        from unittest.mock import Mock,patch
+        k=self.k;portal=k.Portal.__new__(k.Portal);portal.held_keys=[];portal.alive=Mock(return_value=True)
+        # Main key release timeout must not prevent release of Ctrl.
+        portal.call=Mock(side_effect=[None,None,RuntimeError("timeout"),None,None])
+        with patch("kde_portal.time.sleep"):portal.key("Ctrl+T")
+        self.assertEqual(portal.call.call_args_list[3].args,("NotifyKeyboardKeycode","iu",29,0))
+        self.assertFalse(portal.held_keys)
+        # A press that may have reached KWin but timed out still gets a release.
+        portal.call=Mock(side_effect=[None,RuntimeError("press timeout"),None,None])
+        with patch("kde_portal.time.sleep"),self.assertRaises(RuntimeError):portal.key("Ctrl+T")
+        self.assertEqual(portal.call.call_args_list[-1].args,("NotifyKeyboardKeycode","iu",29,0))
+        self.assertFalse(portal.held_keys)
+        # If both release attempts fail, revoke the session.
+        portal.call=Mock(side_effect=[None,None,RuntimeError("1"),None,RuntimeError("2")])
+        portal.close=Mock()
+        with patch("kde_portal.time.sleep"),self.assertRaises(RuntimeError):portal.key("Ctrl+T")
+        portal.close.assert_called_once()
     def test_request_and_close(self):
         from unittest.mock import Mock
         k=self.k

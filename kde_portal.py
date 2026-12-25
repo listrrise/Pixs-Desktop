@@ -13,6 +13,33 @@ REQUEST = "org.freedesktop.portal.Request"
 SESSION = "org.freedesktop.portal.Session"
 V = GLib.Variant
 
+# Linux evdev codes, not X11 keycodes (+8). KWin's keyboard keysym
+# injection can temporarily overwrite the XKB modifier mask. Send
+# shortcuts through the keycode API instead, just like a physical keyboard.
+MODIFIER_CODES={"ctrl":29,"shift":42,"alt":56,"altgr":100,"logo":125}
+KEY_CODES={
+    **dict(zip("1234567890",range(2,12))),
+    **dict(zip("qwertyuiop",range(16,26))),
+    **dict(zip("asdfghjkl",range(30,39))),
+    **dict(zip("zxcvbnm",range(44,51))),
+    "Escape":1,"minus":12,"equal":13,"BackSpace":14,"Tab":15,
+    "bracketleft":26,"bracketright":27,"Return":28,"semicolon":39,
+    "apostrophe":40,"grave":41,"backslash":43,"comma":51,"period":52,
+    "slash":53,"space":57,"Print":99,"Home":102,"Up":103,"Page_Up":104,
+    "Left":105,"Right":106,"End":107,"Down":108,"Page_Down":109,
+    "Insert":110,"Delete":111,"Pause":119,"Menu":127,
+    **{"F"+str(n):58+n for n in range(1,11)},
+    "F11":87,"F12":88,**{"F"+str(n):170+n for n in range(13,25)},
+}
+KEY_SETTLE=.025
+
+def shortcut_events(value):
+    from bridge import key_args
+    args=key_args(value)
+    return [MODIFIER_CODES[args[i+1]] if arg=="-M" else KEY_CODES[args[i+1]]
+            for i,arg in enumerate(args) if arg in ("-M","-k")]
+
+
 def require_interfaces(bus):
     result=bus.call_sync(BUS,PATH,"org.freedesktop.DBus.Introspectable","Introspect",
                 None,GLib.VariantType.new("(s)"),Gio.DBusCallFlags.NONE,5000,None)
@@ -46,6 +73,7 @@ class Portal:
         self.session = None
         self.closed = False
         self.sub = None
+        self.held_keys = []
         try:
             require_interfaces(self.bus)
             result = self.request(REMOTE, "CreateSession", "(a{sv})", [],
@@ -138,27 +166,45 @@ class Portal:
         if val==0 or val==0xffffff: raise RuntimeError("Unsupported keyboard symbol.")
         return val
 
-    def key(self,value):
-        from bridge import key_args
-        args=key_args(value)
-        mods={"ctrl":"Control_L","shift":"Shift_L","alt":"Alt_L","altgr":"ISO_Level3_Shift","logo":"Super_L"}
-        held=[]
+    def _release_keys(self):
+        # Even if one release fails, attempt every other pressed key.
+        # Keep uncertain presses registered until their release is acknowledged.
+        held=getattr(self,"held_keys",[])
+        for attempt in range(2):
+            for method,code in reversed(held.copy()):
+                try:
+                    self.call(method,"iu",code,0)
+                except Exception:
+                    continue
+                held.remove((method,code))
+                time.sleep(KEY_SETTLE)
+            if not held:break
+        return not held
+
+    def _key_sequence(self,method,codes):
+        if not self.alive():raise RuntimeError("KDE revoked desktop access.")
+        if self.held_keys and not self._release_keys():
+            self.close()
+            raise RuntimeError("Не удалось освободить клавиши; сеанс остановлен.")
         try:
-            for i,arg in enumerate(args):
-                if arg not in ("-M","-k"): continue
-                code=self.keysym(mods[args[i+1]] if arg=="-M" else args[i+1])
-                self.call("NotifyKeyboardKeysym","iu",code,1)
-                held.append(code)
+            for code in codes:
+                # A timed-out D-Bus press may already have reached KWin.
+                self.held_keys.append((method,code))
+                self.call(method,"iu",code,1)
+                time.sleep(KEY_SETTLE)
         finally:
-            for code in reversed(held):
-                self.call("NotifyKeyboardKeysym","iu",code,0)
+            if not self._release_keys():
+                self.close()
+                raise RuntimeError("KDE не подтвердил освобождение клавиш; сеанс управления отключён.")
+
+    def key(self,value):
+        self._key_sequence("NotifyKeyboardKeycode",shortcut_events(value))
 
     def type(self,text):
         for char in text:
             code=self.Gdk.unicode_to_keyval(ord(char))
             if not code: raise RuntimeError("Unsupported character.")
-            self.call("NotifyKeyboardKeysym","iu",code,1)
-            self.call("NotifyKeyboardKeysym","iu",code,0)
+            self._key_sequence("NotifyKeyboardKeysym",[code])
 
     def frame(self):
         from PIL import Image
@@ -188,6 +234,7 @@ class Portal:
             except OSError: pass
 
     def close(self):
+        if self.session and not self.closed:self._release_keys()
         self.closed=True
         if self.sub is not None:
             self.bus.signal_unsubscribe(self.sub); self.sub=None
