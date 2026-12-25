@@ -193,7 +193,7 @@ def compress(image):
     original_size = image.size
     for max_width in (800, 720, 640, 560, 480, 400, 320, 240, 160):
         resized = image.copy()
-        resized.thumbnail((max_width, 540), Image.Resampling.LANCZOS)
+        resized.thumbnail((max_width, 540), getattr(Image, "Resampling", Image).LANCZOS)
         for quality in (70, 58, 46, 36, 28, 20):
             out = io.BytesIO()
             resized.save(out, format="JPEG", quality=quality, optimize=True, subsampling=2)
