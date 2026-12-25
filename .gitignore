@@ -1,0 +1,9 @@
+/target/
+/__pycache__/
+*.pyc
+*.AppImage
+*.tar.gz
+.bundled-native
+.venv/
+identity.json
+config.yaml

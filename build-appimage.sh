@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Thin native AppImage: GTK / Python / portal dependencies are provided by the host.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+command -v appimagetool >/dev/null || { echo "Install official appimagetool first (see README)."; exit 1; }
+cargo build --release --locked --offline
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
+app="$stage/Pixs.AppDir"
+mkdir -p "$app/usr/share/pixs/target/release" "$app/usr/share/pixs/assets" "$app/usr/share/pixs/src"
+root="$app/usr/share/pixs"
+cp pixs install.sh launch.sh bridge.py kde_portal.py wizard.py Cargo.toml Cargo.lock README.md README-hyprland-1.3.md "$root/"
+cp src/*.rs "$root/src/"
+cp assets/pixs.png "$root/assets/"
+cp target/release/pixs-ui "$root/target/release/"
+touch "$root/.bundled-native"
+cat > "$app/AppRun" <<'APP'
+#!/bin/sh
+set -eu
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/usr/share/pixs/launch.sh" "$@"
+APP
+chmod +x "$app/AppRun"
+cat > "$app/pixs.desktop" <<'DESKTOP'
+[Desktop Entry]
+Name=Pixs Desktop
+Exec=AppRun
+Icon=pixs
+Type=Application
+Categories=Utility;
+Terminal=true
+DESKTOP
+cp assets/pixs.png "$app/pixs.png"
+ARCH="$(uname -m)" appimagetool "$app" "Pixs-Desktop-1.4.0-$(uname -m).AppImage"
