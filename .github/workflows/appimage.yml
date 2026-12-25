@@ -39,7 +39,7 @@ jobs:
   release:
     name: Publish preview to GitHub Releases
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish Pixs Desktop 1.4.3 Preview AppImage'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish Pixs Desktop 1.4.4 Preview AppImage'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -53,11 +53,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          asset=release/Pixs-Desktop-1.4.3-x86_64.AppImage
+          asset=release/Pixs-Desktop-1.4.4-x86_64.AppImage
           test -s "$asset"
-          gh release create v1.4.3-preview "$asset" \
+          gh release create v1.4.4-preview "$asset" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --prerelease \
-            --title "Pixs Desktop 1.4.3 Preview" \
-            --notes "Исправлены имена D-Bus интерфейсов KDE RemoteDesktop и ScreenCast, добавлена проверка порталов и диагностическое окно. Для запуска AppImage необходимы системные зависимости из README. Реальная работа Wayland и KDE требует проверки."
+            --title "Pixs Desktop 1.4.4 Preview" \
+            --notes "Структурированные ответы локальных моделей, точные форматы действий, повторная попытка при неверном JSON и безопасная обработка неподдерживаемых команд. Для запуска AppImage необходимы системные зависимости из README. Реальная работа Wayland и KDE требует проверки."

@@ -85,6 +85,25 @@ class TestLocalAI(unittest.TestCase):
         self.assertEqual(payload["model"],"/models/q.gguf")
         self.assertEqual(payload["messages"][1:3],history)
         self.assertEqual(payload["messages"][-1]["content"],"question")
+    def test_constrained_schema_and_retry(self):
+        import bridge
+        p={"backend":"llama.cpp","model":"test"}
+        bad={"reply":"Открываю","action":{"op":"open","app":"browser"}}
+        good={"reply":"Могу нажать","action":{"op":"key","key":"Ctrl+L"}}
+        with patch("local_ai.chat",side_effect=[bad,good]) as chat:
+            self.assertEqual(local_ai.ask_model(p,"test",None,[],bridge.validate,bridge.ACTION_LABELS),("Могу нажать",good["action"]))
+            self.assertEqual(chat.call_count,2)
+            self.assertEqual(chat.call_args.kwargs["schema"],local_ai.RESPONSE_SCHEMA)
+        with patch("local_ai.chat",return_value=bad):
+            text,action=local_ai.ask_model(p,"test",None,[],bridge.validate,bridge.ACTION_LABELS)
+            self.assertIsNone(action);self.assertIn("не выполнено",text)
+        for action in (None, {}, "none", {"op":"none"}):
+            self.assertEqual(local_ai.extract_proposal({"reply":"Привет","action":action},bridge.validate,bridge.ACTION_LABELS),("Привет",None))
+        for action in ({"op":"stop"},{"op":"click","x":-1,"y":0},{"op":"exec","text":"test"}):
+            with self.assertRaises(ValueError):local_ai.extract_proposal({"reply":"x","action":action},bridge.validate,bridge.ACTION_LABELS)
+        with patch("local_ai.request",return_value={"choices":[{"message":{"content":'{"reply":"hi","action":null}'}}]}) as request:
+            local_ai.chat(p,"s","q",schema=local_ai.RESPONSE_SCHEMA)
+            self.assertEqual(request.call_args.args[2]["response_format"]["schema"],local_ai.RESPONSE_SCHEMA)
     def test_loopback_restrictions(self):
         for value in ("http://example.com",0,65536,True,"1/abc"):
             with self.assertRaises(ValueError):local_ai.port_number(value)
