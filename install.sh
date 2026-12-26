@@ -10,13 +10,13 @@ kde=false
 desktop="${XDG_CURRENT_DESKTOP:-}"
 case "${desktop,,}" in *kde*|*plasma*) kde=true;; esac
 commands=(python3 git)
-if [[ ! -f .bundled-native ]]; then commands+=(cargo rustc pkg-config); fi
+if [[ ! -f .bundled-native ]]; then commands+=(cargo rustc pkg-config cc); fi
 if ! $kde; then commands+=(hyprctl grim wlrctl wtype); fi
 for cmd in "${commands[@]}"; do
   command -v "$cmd" >/dev/null || missing+=("$cmd")
 done
 if [[ ! -f .bundled-native ]]; then
-for lib in gtk+-3.0 gtk-layer-shell-0 cairo pangocairo gdk-pixbuf-2.0; do
+for lib in egl glesv2 gtk+-3.0 gtk-layer-shell-0 cairo pangocairo gdk-pixbuf-2.0; do
   pkg-config --exists "$lib" || missing+=("$lib")
 done
 fi
@@ -35,9 +35,9 @@ python3 bridge.py --self-test
 mkdir -p "$DEST/assets" "$DEST/src" "$DEST/target/release" "$BIN"
 if [[ "$(realpath "$DEST")" != "$ROOT" ]]; then
   install -m 755 pixs "$DEST/pixs"
-  install -m 644 bridge.py kde_portal.py wizard.py local_ai.py wallpaper.py voice.py voice_chat.py voice_browser_setup.py test_voice_chat.py test_voice.py test_local_ai.py Cargo.toml Cargo.lock README.md CHANGELOG.md "$DEST/"
+  install -m 644 build.rs gpu_test.c voice_gpu.py test_voice_gpu.py bridge.py kde_portal.py wizard.py local_ai.py wallpaper.py voice.py voice_chat.py voice_browser_setup.py test_voice_chat.py test_voice.py test_local_ai.py Cargo.toml Cargo.lock README.md CHANGELOG.md "$DEST/"
   if [[ -f .bundled-native ]]; then install -m 644 .bundled-native "$DEST/"; else rm -f "$DEST/.bundled-native"; fi
-  install -m 644 src/main.rs src/model.rs src/settings.rs src/gaze.rs src/theme.rs src/voice.rs "$DEST/src/"
+  install -m 644 src/*.rs src/gpu.c src/voice_vk.cpp "$DEST/src/"
   install -m 644 assets/pixs.png "$DEST/assets/pixs.png"
   install -m 755 target/release/pixs-ui "$DEST/target/release/pixs-ui"
   install -m 755 voice_native.py "$DEST/voice_native.py"

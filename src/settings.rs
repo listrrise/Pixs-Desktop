@@ -7,7 +7,9 @@ pub const MARGIN_TOP:i32=12;
 pub const SIZES:[i32;5]=[34,42,50,60,72];
 pub const PALETTES:[[f64;3];5]=[[0.60,0.28,0.96],[0.18,0.65,0.95],[0.95,0.30,0.57],[0.14,0.80,0.55],[0.99,0.67,0.21]];
 pub const PALETTE_NAMES:[&str;6]=["Фиолетовый","Голубой","Розовый","Мятный","Янтарный","Обои"];
-pub const ACCESSORY_NAMES:[&str;4]=["Нет","Ушки","Антенна","Наушники"];
+pub const ACCESSORY_NAMES:[&str;11]=["Нет","Ушки","Антенна","Наушники","Корона","Бант","Росток","Нимб","Кепка","Заяц","Цветок"];
+pub const SHAPES:[&str;5]=["Ромб","Сфера","Куб","Капсула","Капля"];
+pub const EYES:[&str;6]=["Звёзды","Искры","Сердца","Крестики","Ромбы","Дуги"];
 pub const MENU_COLORS:[&str;8]=["Как Пикс","Графит","Фиолетовый","Голубой","Розовый","Мятный","Янтарный","Обои"];
 pub const SPEEDS:[f64;5]=[0.5,0.65,0.8,1.0,1.25];
 pub const TESTS:[(&str,&str);9]=[
@@ -15,17 +17,12 @@ pub const TESTS:[(&str,&str);9]=[
     ("type","Печать"),("scroll","Скролл"),("key","Клавиша"),
     ("screen","Экран"),("success","Готово"),("error","Ошибка"),
 ];
-pub const TEST_X:f64=123.;
-pub const TEST_Y:f64=228.;
-pub const TEST_STEP_X:f64=68.;
-pub const TEST_STEP_Y:f64=30.;
-pub const TEST_W:f64=64.;
-pub const TEST_H:f64=26.;
 pub const SPEED_LABELS:[&str;5]=["0,5×","0,65×","0,8×","1×","1,25×"];
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub struct Prefs {pub voice_input:bool,pub auto_notify:bool,pub follow_cursor:bool,pub speed_index:usize,pub shape:usize,pub palette:usize,pub accessory:usize,pub size_index:usize,pub pos_x:u16,pub pos_y:u16,pub menu_color:usize,pub wallpaper:Option<[u8;3]>}
-impl Default for Prefs {fn default()->Self{Self{voice_input:false,auto_notify:true,follow_cursor:false,speed_index:1,shape:0,palette:0,accessory:3,size_index:0,pos_x:1000,pos_y:0,menu_color:0,wallpaper:None}}}
+pub struct Prefs {pub volume:u8,pub voice_input:bool,pub auto_notify:bool,pub follow_cursor:bool,pub speed_index:usize,pub ui_index:usize,pub eyes:usize,pub shape:usize,pub palette:usize,pub accessory:usize,pub size_index:usize,pub pos_x:u16,pub pos_y:u16,pub menu_color:usize,pub wallpaper:Option<[u8;3]>}
+impl Default for Prefs {fn default()->Self{Self{volume:35,voice_input:false,auto_notify:true,follow_cursor:false,speed_index:1,ui_index:3,eyes:0,shape:0,palette:0,accessory:3,size_index:0,pos_x:1000,pos_y:0,menu_color:0,wallpaper:None}}}
 impl Prefs {
+    pub fn ui_speed(self)->f64{SPEEDS[self.ui_index]}
     pub fn speed(self)->f64{SPEEDS[self.speed_index.min(SPEEDS.len()-1)]}
     pub fn size(self)->i32{SIZES[self.size_index]}
     pub fn wallpaper_color(self)->[f64;3]{self.wallpaper.map(|a|a.map(|v|v as f64/255.)).unwrap_or(PALETTES[0])}
@@ -43,10 +40,13 @@ impl Prefs {
                     ("voice_input","true")=>out.voice_input=true,("voice_input","false")=>out.voice_input=false,
                     ("auto_notify","true")=>out.auto_notify=true,("auto_notify","false")=>out.auto_notify=false,
                     ("follow_cursor","true")=>out.follow_cursor=true,("follow_cursor","false")=>out.follow_cursor=false,
+                    ("eyes",v)=>if let Ok(n)=v.parse::<usize>(){if n<EYES.len(){out.eyes=n}},
+                    ("ui_speed",v)=>if let Ok(n)=v.parse::<usize>(){if n<SPEEDS.len(){out.ui_index=n}},
+                    ("volume",v)=>if let Ok(n)=v.parse::<u8>(){if n<=100{out.volume=n}},
                     ("speed",v)=>if let Ok(n)=v.parse::<usize>(){if n<SPEEDS.len(){out.speed_index=n}},
-                    ("shape",v)=>if let Ok(n)=v.parse::<usize>(){if n<3{out.shape=n}},
+                    ("shape",v)=>if let Ok(n)=v.parse::<usize>(){if n<SHAPES.len(){out.shape=n}},
                     ("palette",v)=>if let Ok(n)=v.parse::<usize>(){if n<PALETTE_NAMES.len(){out.palette=n}},
-                    ("accessory",v)=>if let Ok(n)=v.parse::<usize>(){if n<4{accessory=Some(n)}},
+                    ("accessory",v)=>if let Ok(n)=v.parse::<usize>(){if n<ACCESSORY_NAMES.len(){accessory=Some(n)}},
                     ("size",v)=>if let Ok(n)=v.parse::<usize>(){if n<SIZES.len(){out.size_index=n}},
                     ("pos_x",v)=>if let Ok(n)=v.parse::<u16>(){if n<=1000{out.pos_x=n}},
                     ("pos_y",v)=>if let Ok(n)=v.parse::<u16>(){if n<=1000{out.pos_y=n}},
@@ -58,7 +58,7 @@ impl Prefs {
         out.accessory=match(accessory,legacy){(Some(0),Some(true))|(None,Some(true))=>3,(None,Some(false))=>0,(Some(n),_)=>n,_=>3};
         out
     }
-    fn serialize(self)->String{format!("voice_input={}\nauto_notify={}\nfollow_cursor={}\nspeed={}\nshape={}\npalette={}\naccessory={}\nsize={}\npos_x={}\npos_y={}\nmenu_color={}\n",self.voice_input,self.auto_notify,self.follow_cursor,self.speed_index,self.shape,self.palette,self.accessory,self.size_index,self.pos_x,self.pos_y,self.menu_color)}
+    fn serialize(self)->String{format!("volume={}\nvoice_input={}\nauto_notify={}\nfollow_cursor={}\nspeed={}\nui_speed={}\neyes={}\nshape={}\npalette={}\naccessory={}\nsize={}\npos_x={}\npos_y={}\nmenu_color={}\n",self.volume,self.voice_input,self.auto_notify,self.follow_cursor,self.speed_index,self.ui_index,self.eyes,self.shape,self.palette,self.accessory,self.size_index,self.pos_x,self.pos_y,self.menu_color)}
     fn path()->Option<PathBuf>{
         let root=std::env::var_os("XDG_CONFIG_HOME").filter(|p|!p.is_empty()).map(PathBuf::from)
             .filter(|p|p.is_absolute()).or_else(||std::env::var_os("HOME").map(|p|PathBuf::from(p).join(".config")))?;
@@ -80,14 +80,15 @@ pub fn smooth(t:f64)->f64{let t=t.clamp(0.,1.);t*t*t*(t*(6.*t-15.)+10.)}
 pub fn dimensions(progress:f64,size:f64)->(f64,f64){let e=smooth(progress);(size+(MENU_W as f64-size)*e,size+(MENU_H as f64-size)*e)}
 pub fn placement(p:Prefs,w:i32,h:i32)->(i32,i32,i32,i32){
     let size=p.size();
-    let x=14+((w-size-28).max(0) as f64*p.pos_x as f64/1000.).round() as i32;
+    let margin=if p.voice_input{28}else{14};
+    let x=margin+((w-size-2*margin).max(0) as f64*p.pos_x as f64/1000.).round() as i32;
     let y=12+((h-size-24).max(0) as f64*p.pos_y as f64/1000.).round() as i32;
     let menu_x=(x+size-MENU_W).clamp(0,(w-MENU_W).max(0));
     let menu_y=y.clamp(0,(h-MENU_H).max(0));
     (x,y,menu_x,menu_y)
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Hit{Open,Close,Edit,Notify,Follow,Speed(usize),Test(usize),Shape,Palette,Accessory,MenuColor,Size(usize),Position(u16,u16),Reset,Back,None}
+pub enum Hit{Eyes,Tests,UiSpeed(usize),Drop,Open,Close,Edit,Notify,Follow,Speed(usize),Shape,Palette,Accessory,MenuColor,Size(usize),Position(u16,u16),Reset,Back,None}
 pub fn hit(x:f64,y:f64,progress:f64,open:bool)->Hit{
     if !x.is_finite()||!y.is_finite()||x<0.||y<0.||x>MENU_W as f64||y>MENU_H as f64{return Hit::None}
     if !open && progress<=0.01 {return if x>=MENU_W as f64-34. && y<=34.{Hit::Open}else{Hit::None}}
@@ -96,17 +97,18 @@ pub fn hit(x:f64,y:f64,progress:f64,open:bool)->Hit{
     if x>=118. && y>=42. && y<74.{return Hit::Edit}
     if x>=118. && y>=74. && y<106.{return Hit::Notify}
     if x>=118. && y>=106. && y<138.{return Hit::Follow}
-    if x>=122. && x<=324. && y>=158. && y<=197.{
-        let n=((x-132.)/45.).round().clamp(0.,4.) as usize;return Hit::Speed(n)
+    if x>=118. && x<=328.{
+        let n=((x-132.)/45.).round().clamp(0.,4.) as usize;
+        return match y as i32 {
+            138..=179 => Hit::Speed(n),
+            180..=222 => Hit::UiSpeed(n),
+            230..=263 => Hit::Shape,264..=297 => Hit::Eyes,
+            298..=331 => Hit::Accessory,332..=365 => Hit::Palette,
+            374..=405 if x>=259. => Hit::Drop,
+            374..=405 => Hit::Tests,
+            _=>Hit::None
+        };
     }
-    for i in 0..TESTS.len(){
-        let bx=TEST_X+(i%3) as f64*TEST_STEP_X;
-        let by=TEST_Y+(i/3) as f64*TEST_STEP_Y;
-        if x>=bx&&x<bx+TEST_W&&y>=by&&y<by+TEST_H{return Hit::Test(i)}
-    }
-    if x>=118. && y>=324. && y<352.{return Hit::Shape}
-    if x>=118. && y>=352. && y<380.{return Hit::Palette}
-    if x>=118. && y>=380. && y<410.{return Hit::Accessory}
     Hit::None
 }
 pub fn edit_hit(x:f64,y:f64)->Hit{
@@ -123,9 +125,17 @@ pub fn edit_hit(x:f64,y:f64)->Hit{
 #[cfg(test)]mod tests{
     use super::*;
     #[test]fn settings_roundtrip(){
-        let p=Prefs{voice_input:true,auto_notify:false,follow_cursor:true,speed_index:4,shape:2,palette:4,accessory:1,size_index:4,pos_x:123,pos_y:456,menu_color:6,wallpaper:None};
+        let p=Prefs{volume:65,voice_input:true,auto_notify:false,follow_cursor:true,speed_index:4,ui_index:2,eyes:5,shape:2,palette:4,accessory:1,size_index:4,pos_x:123,pos_y:456,menu_color:6,wallpaper:None};
         assert_eq!(Prefs::parse(&p.serialize()),p);
         assert_eq!(Prefs::parse("speed=999\nheadphones=no"),Prefs::default());
+    }
+    #[test]fn legacy_and_rates(){
+        let mut p=Prefs::parse("speed=1\naccessory=3\nshape=0");
+        assert_eq!(p.ui_speed(),1.0);assert_eq!(p.eyes,0);
+        let before=p.speed();p.ui_index=4;assert_eq!(p.speed(),before);
+        for shape in 0..SHAPES.len(){for accessory in 0..ACCESSORY_NAMES.len(){for eyes in 0..EYES.len(){
+            let q=Prefs{shape,accessory,eyes,..p};assert_eq!(Prefs::parse(&q.serialize()),q);
+        }}}
     }
     #[test]fn panel_hits(){
         assert_eq!(hit(332.,17.,0.,false),Hit::Open);
@@ -134,14 +144,12 @@ pub fn edit_hit(x:f64,y:f64)->Hit{
         assert_eq!(hit(280.,58.,1.,true),Hit::Edit);
         assert_eq!(hit(280.,86.,1.,true),Hit::Notify);
         assert_eq!(hit(280.,122.,1.,true),Hit::Follow);
-        assert_eq!(hit(222.,180.,1.,true),Hit::Speed(2));
-        assert_eq!(hit(332.,203.,1.,true),Hit::None);
-        for i in 0..TESTS.len(){let x=TEST_X+(i%3) as f64*TEST_STEP_X+2.;let y=TEST_Y+(i/3) as f64*TEST_STEP_Y+2.;assert_eq!(hit(x,y,1.,true),Hit::Test(i));}
-        assert_eq!(hit(189.,230.,1.,true),Hit::None);
+        for (y,hit_kind) in [(165.,Hit::Speed(2)),(209.,Hit::UiSpeed(2)),(240.,Hit::Shape),
+            (278.,Hit::Eyes),(316.,Hit::Accessory),(350.,Hit::Palette),(382.,Hit::Tests)]{
+            assert_eq!(hit(222.,y,1.,true),hit_kind);
+        }
+        assert_eq!(hit(287.,389.,1.,true),Hit::Drop);
         assert_eq!(hit(280.,58.,0.4,true),Hit::None);
-        assert_eq!(hit(232.,336.,1.,true),Hit::Shape);
-        assert_eq!(hit(232.,364.,1.,true),Hit::Palette);
-        assert_eq!(hit(232.,393.,1.,true),Hit::Accessory);
     }
     #[test]fn editing(){
         let p=Prefs::parse("headphones=true\naccessory=0");assert_eq!(p.accessory,3);

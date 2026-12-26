@@ -4,10 +4,12 @@ import json
 import os
 from pathlib import Path
 import socket
+import select
 import struct
 import sys
 import threading
-from voice_chat import socket_path,encode,LIMIT
+from voice_chat import socket
+import select_path,encode,LIMIT
 
 def send(obj):
     data=json.dumps(obj,ensure_ascii=False).encode()
@@ -22,10 +24,19 @@ def read_exact(n):
     return bytes(result)
 
 def main():
-    sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
-    try:sock.connect(str(socket_path()))
-    except (OSError,RuntimeError) as e:
-        send({"op":"error","message":"Включи микрофон в Pixs, затем подключи вкладку снова."});return
+    # Wait for the desktop session without spawning a new host every few seconds.
+    while True:
+        sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+        try:
+            sock.connect(str(socket_path()))
+            break
+        except (ConnectionRefusedError,FileNotFoundError):
+            sock.close()
+            if select.select([0],[],[],1)[0]:return
+        except (OSError,RuntimeError):
+            sock.close()
+            send({"op":"error","message":"Голосовой мост недоступен."})
+            return
     def stdin():
         try:
             while True:

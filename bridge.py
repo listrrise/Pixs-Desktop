@@ -342,7 +342,9 @@ def task_self_test():
 def settings_input_released(ui, timeout=3):
     """Fail closed unless the native UI confirms its input window was hidden."""
     ready, _, _ = select.select([ui.stdout], [], [], timeout)
-    return bool(ready and ui.stdout.readline().strip() == "INPUT_CLEAR" and ui.poll() is None)
+    reply=ui.stdout.readline().strip() if ready else ""
+    if reply=="INPUT_BUSY":raise RuntimeError("Отпусти Пикса перед действием.")
+    return bool(reply=="INPUT_CLEAR" and ui.poll() is None)
 
 def request_animation_test(ui, emit, animation, timeout=3):
     """Cosmetic-only protocol: never dispatches input, cursor motion or capture."""
@@ -462,7 +464,7 @@ def start(minutes, local=False):
                 return "ERROR: session expired or stopped."
             op = obj["op"]
             if op == "status":
-                return f"OK: active; x={position[0]} y={position[1]}; overlay=pixs-rust-1.4.9; mode={'local' if local else 'chatgpt'}; pid={os.getpid()}; local-preferences=true; animation-tests=true."
+                return f"OK: active; x={position[0]} y={position[1]}; overlay=pixs-rust-1.10.0; mode={'local' if local else 'chatgpt'}; pid={os.getpid()}; local-preferences=true; animation-tests=true."
             if op == "test":
                 # Separate from ACTION_LABELS; no position change, wlrctl, wtype,
                 # screenshot, task counting or automatic completion notification.

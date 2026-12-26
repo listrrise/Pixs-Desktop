@@ -29,16 +29,16 @@ def main():
     native=data/"voice_native.py"
     if not native.exists():raise RuntimeError("Запусти ./install.sh перед подключением браузера")
     native.chmod(0o755)
-    common={"name":"Pixs Voice","version":"1.4.9","description":"Локальный голосовой диалог Pixs с выбранной вкладкой ChatGPT","permissions":["nativeMessaging"],"content_scripts":[{"matches":["https://chatgpt.com/*"],"js":["content.js"],"run_at":"document_idle"}]}
+    common={"name":"Pixs Voice","version":"1.10.0","description":"Локальный голосовой диалог Pixs с выбранной вкладкой ChatGPT","permissions":["nativeMessaging"],"content_scripts":[{"matches":["https://chatgpt.com/*"],"js":["content.js"],"run_at":"document_idle"}]}
     for browser in ("firefox","chromium"):
         dest=data/"browser-extension"/browser;dest.mkdir(parents=True,exist_ok=True)
         for file in ("content.js","background.js"):shutil.copyfile(ROOT/"browser"/file,dest/file)
         if browser=="firefox":
-            manifest={**common,"manifest_version":2,"permissions":["nativeMessaging","activeTab","https://chatgpt.com/*"],"browser_action":{"default_title":"Подключить/отключить Pixs"},"background":{"scripts":["background.js"]},"browser_specific_settings":{"gecko":{"id":FIREFOX_ID}}}
+            manifest={**common,"manifest_version":2,"permissions":["nativeMessaging","storage","activeTab","https://chatgpt.com/*"],"browser_action":{"default_title":"Подключить/отключить Pixs"},"background":{"scripts":["background.js"]},"browser_specific_settings":{"gecko":{"id":FIREFOX_ID}}}
             paths=[Path.home()/".mozilla/native-messaging-hosts"]
             allow={"allowed_extensions":[FIREFOX_ID]}
         else:
-            manifest={**common,"manifest_version":3,"permissions":["nativeMessaging","activeTab"],"host_permissions":["https://chatgpt.com/*"],"action":{"default_title":"Подключить/отключить Pixs"},"background":{"service_worker":"background.js"},"key":key}
+            manifest={**common,"manifest_version":3,"permissions":["nativeMessaging","storage","activeTab"],"host_permissions":["https://chatgpt.com/*"],"action":{"default_title":"Подключить/отключить Pixs"},"background":{"service_worker":"background.js"},"key":key}
             paths=[config/"chromium/NativeMessagingHosts",config/"google-chrome/NativeMessagingHosts",config/"BraveSoftware/Brave-Browser/NativeMessagingHosts"]
             allow={"allowed_origins":["chrome-extension://"+chrome_id+"/"]}
         atomic_json(dest/"manifest.json",manifest)
@@ -47,5 +47,5 @@ def main():
         print(f"{browser}: {dest}")
     print("Firefox: about:debugging#/runtime/this-firefox → Load Temporary Add-on → firefox/manifest.json (после перезапуска Firefox подключить заново).")
     print("Chromium/Chrome: chrome://extensions → режим разработчика → загрузить распакованное → chromium.")
-    print("Обнови вкладку chatgpt.com, включи микрофон Pixs и нажми значок Pixs Voice на вкладке.")
+    print("Перезагрузи расширение и вкладку chatgpt.com, открой нужный диалог, нажми Pixs Voice один раз и включи микрофон. Повторный клик отключит автоподключение.")
 if __name__=="__main__":main()

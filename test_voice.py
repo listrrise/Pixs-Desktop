@@ -93,4 +93,77 @@ class VoiceTest(unittest.TestCase):
                 if p.poll() is None:p.kill();p.wait()
                 p.stdout.close()
 
+
+class SpeechPipeline(unittest.TestCase):
+    def test_quiet_voice_and_level(self):
+        s=voice.Segmenter()
+        for _ in range(24): self.assertIsNone(s.feed(frame(24)))
+        for _ in range(4):self.assertIsNone(s.feed(frame(185)))
+        self.assertGreater(s.level,0)
+        for _ in range(8):piece=s.feed(frame(20))
+        self.assertTrue(piece)
+
+    def test_fallback_cpu_and_short_russian(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);cli=root/"whisper-cli"
+            cli.write_text("#!"+sys.executable+"\n"+"""
+import sys,wave
+from pathlib import Path
+if "-ng" not in sys.argv:
+    print("Vulkan failed",file=sys.stderr)
+    sys.exit(1)
+assert sys.argv[sys.argv.index("-l")+1]=="ru"
+with wave.open(sys.argv[sys.argv.index("-f")+1],"rb") as wav:
+    assert wav.getframerate()==16000 and wav.getnframes()>=24000
+print("Пикс, привет!")
+""")
+            cli.chmod(0o700)
+            with patch.dict(os.environ,{"XDG_RUNTIME_DIR":tmp,"PIXS_WHISPER_LANG":"ru"}):
+                result=voice.transcribe(cli,root/"fake.bin",frame(255)*4,threading.Event())
+            self.assertEqual(result,"Пикс, привет!")
+            self.assertEqual(list(root.iterdir()),[cli])
+
+    def test_nonfatal_recognizer_error(self):
+        import time,select
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);cli=root/"whisper-cli";recorder=root/"parec"
+            recorder.write_text("#!"+sys.executable+"\n"+"""
+import sys,time,struct
+for level in ([900]*5+[0]*9)*2:
+    sys.stdout.buffer.write(struct.pack("<1600h",*([level]*1600)))
+    sys.stdout.flush()
+    time.sleep(.015)
+time.sleep(10)
+""")
+            cli.write_text("#!"+sys.executable+"\n"+"""
+import sys
+from pathlib import Path
+once=Path(__file__).with_suffix('.marker')
+if not once.exists():
+    once.touch()
+    sys.exit(2)
+Path(sys.argv[sys.argv.index('-of')+1]+'.txt').write_text('вторая попытка')
+""")
+            for p in (cli,recorder):p.chmod(0o700)
+            env=dict(os.environ,PATH=tmp+os.pathsep+os.environ.get("PATH",""),PIXS_WHISPER_MODEL=str(cli),
+                     PIXS_WHISPER_CLI=str(cli),PIXS_VOICE_CHATGPT="0",XDG_RUNTIME_DIR=tmp)
+            proc=subprocess.Popen([sys.executable,"-B",voice.__file__,"listen"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,env=env,bufsize=0)
+            try:
+                events=[];deadline=time.monotonic()+6
+                while time.monotonic()<deadline:
+                    if not select.select([proc.stdout],[],[],.15)[0]:continue
+                    line=proc.stdout.readline().decode().strip()
+                    if not line:break
+                    kind,_,data=line.partition(" ")
+                    events.append((kind,bytes.fromhex(data).decode()))
+                    if kind=="TEXT":break
+                self.assertIn(("TEXT","вторая попытка"),events)
+                self.assertTrue(any("Ошибка Whisper" in text for _,text in events))
+                self.assertFalse(any(k=="ERROR" for k,_ in events))
+                self.assertIsNone(proc.poll())
+            finally:
+                proc.stdin.close()
+                try:proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:proc.kill();proc.wait()
+                proc.stdout.close()
 if __name__=="__main__":unittest.main()

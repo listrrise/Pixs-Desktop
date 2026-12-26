@@ -65,7 +65,7 @@ class TestVoiceChat(unittest.TestCase):
                 msg=json.loads(reader.readline())
                 self.assertEqual(msg["text"],"привет")
                 self.assertTrue(link.busy())
-                self.assertTrue(link.request("Пикс, другой запрос"))
+                self.assertFalse(link.request("Пикс, другой запрос"))
                 for op,more in [("sent",{}),("reply",{"text":"Привет!"}),("finished",{})]:
                     sock.sendall(voice_chat.encode({"op":op,"id":msg["id"],**more}))
                 for _ in range(100):
@@ -74,4 +74,68 @@ class TestVoiceChat(unittest.TestCase):
                 self.assertIn(("ANSWER","Привет!"),events)
             finally:stop.set();sock.close();link.close()
             self.assertFalse(link.path.exists())
+
+class Delivery(unittest.TestCase):
+    def setUp(self):
+        x=self.link=voice_chat.Link.__new__(voice_chat.Link)
+        x.lock=threading.Lock();x.client=Mock();x.pending=None;x.phase="";x.auto=False;x.cooldown=0;x.deadline=0
+        self.events=[];x.emit=lambda *e:self.events.append(e)
+    def test_two_parts(self):
+        x=self.link
+        self.assertTrue(x.request("Пикс!"));x.client.sendall.assert_not_called()
+        self.assertTrue(x.request("какой сегодня день?"))
+        self.assertEqual(json.loads(x.client.sendall.call_args.args[0])["text"],"какой сегодня день?")
+        self.assertFalse(x.speaking())
+        self.assertFalse(x.request("Пикс, ещё одна"))
+        x.incoming({"id":x.pending,"op":"error"})
+        self.assertIn(("TEXT","какой сегодня день?"),self.events)
+        x.client.sendall.assert_called_once()
+    def test_no_late_send(self):
+        x=self.link;x.request("Пикс")
+        x.armed=time.monotonic()-1
+        self.assertFalse(x.request("обычная фраза"));x.client.sendall.assert_not_called()
+    def test_timeout_once(self):
+        x=self.link;x.request("Пикс, привет");x.deadline=0
+        x.busy();x.busy()
+        self.assertEqual(self.events.count(("TEXT","привет")),1)
+    def test_confirm_manual(self):
+        x=self.link;x.request("Привет",manual=True)
+        self.assertNotIn(("SENT","Привет"),self.events)
+        x.incoming({"id":x.pending,"op":"sent"})
+        self.assertIn(("SENT","Привет"),self.events)
+        self.assertFalse(x.speaking())
+        x.incoming({"id":x.pending,"op":"reply","text":"Да!"})
+        self.assertTrue(x.speaking())
+
+    def test_tab_switch_during_whisper(self):
+        x=self.link;route=x.route()
+        x.client=Mock()
+        self.assertFalse(x.request("Пикс, открыть",route=route))
+        x.client.sendall.assert_not_called()
+        route=x.route();x.mode(True)
+        self.assertFalse(x.request("до включения",route=route))
+        x.client.sendall.assert_not_called()
+
+    def test_local_stream(self):
+        # Exercise peer authentication and the streaming parser on a private pair.
+        x=self.link;x.stop=threading.Event()
+        client,peer=socket.socketpair();peer.settimeout(2.)
+        x.server=Mock();x.server.accept.return_value=(client,None)
+        thread=threading.Thread(target=x.run,daemon=True);thread.start()
+        try:
+            with peer.makefile("rb") as reader:
+                self.assertEqual(json.loads(reader.readline())["op"],"connected")
+                self.assertTrue(x.request("Пикс, тест",route=x.route()))
+                req=json.loads(reader.readline())
+                self.assertEqual(req["text"],"тест")
+                data=b"".join(voice_chat.encode(dict(op=k,id=req["id"],text="Ок")) for k in ["sent","reply","finished"])
+                peer.sendall(data[:6]);peer.sendall(data[6:])
+                for _ in range(100):
+                    if ("ANSWER","Ок") in self.events:break
+                    time.sleep(.005)
+                self.assertIn(("ANSWER","Ок"),self.events)
+        finally:
+            x.stop.set();peer.close();thread.join(timeout=1)
+            self.assertFalse(thread.is_alive())
+
 if __name__=="__main__":unittest.main()

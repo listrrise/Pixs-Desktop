@@ -17,11 +17,12 @@ PREF=CONFIG/"preferences.conf"
 PROFILE=CONFIG/"connection.json"
 HOST=socket.gethostname()+"-cursor"
 URL="https://mcp.sentinelx.app/auth/dashboard/enroll?"+urlencode({"host_id":HOST})
-DEFAULTS={"voice_input":"false","auto_notify":"true","follow_cursor":"false","speed":"1","shape":"0","palette":"0","accessory":"3","size":"0","pos_x":"1000","pos_y":"0","menu_color":"0"}
+DEFAULTS={"volume":"35","voice_input":"false","auto_notify":"true","follow_cursor":"false","speed":"1","ui_speed":"3","eyes":"0","shape":"0","palette":"0","accessory":"3","size":"0","pos_x":"1000","pos_y":"0","menu_color":"0"}
 COLORS=[(.60,.28,.96),(.18,.65,.95),(.95,.30,.57),(.14,.80,.55),(.99,.67,.21)]
-SHAPES=["Ромб","Сфера","Куб"]
+SHAPES=["Ромб","Сфера","Куб","Капсула","Капля"]
+EYES=["Звёзды","Искры","Сердца","Крестики","Ромбы","Дуги"]
 PALETTES=["Фиолетовый","Голубой","Розовый","Мятный","Янтарный","Обои"]
-ACCESSORIES=["Нет","Ушки","Антенна","Наушники"]
+ACCESSORIES=["Нет","Ушки","Антенна","Наушники","Корона","Бант","Росток","Нимб","Кепка","Заяц","Цветок"]
 MENU_COLORS=["Как Пикс","Графит","Фиолетовый","Голубой","Розовый","Мятный","Янтарный","Обои"]
 
 def save(path,data):
@@ -42,7 +43,7 @@ def preferences():
             if key=="headphones" and val in ("true","false"):legacy=val=="true";continue
             if key not in out:continue
             if key in ("voice_input","auto_notify","follow_cursor") and val in ("true","false"):out[key]=val
-            elif val.isascii() and val.isdigit() and int(val)<{"speed":5,"shape":3,"palette":6,"accessory":4,"size":5,"pos_x":1001,"pos_y":1001,"menu_color":8}.get(key,0):
+            elif val.isascii() and val.isdigit() and int(val)<{"volume":101,"speed":5,"ui_speed":5,"eyes":6,"shape":5,"palette":6,"accessory":11,"size":5,"pos_x":1001,"pos_y":1001,"menu_color":8}.get(key,0):
                 out[key]=val
                 if key=="accessory":accessory=val
     if legacy is not None and accessory in (None,"0"):out["accessory"]="3" if legacy else "0"
@@ -146,6 +147,11 @@ class Avatar(Gtk.DrawingArea):
         rgb=self.wall_rgb if int(self.prefs["palette"])==5 else COLORS[int(self.prefs["palette"])]
         c.save();shape=int(self.prefs["shape"])
         if shape==1:c.arc(0,0,.98,0,2*math.pi)
+        elif shape==3:rounded(c,-1.05,-.69,2.1,1.38,.63)
+        elif shape==4:
+            c.move_to(0,-1.13)
+            c.curve_to(-1.51,.1,-.84,1.,0,1.)
+            c.curve_to(.84,1.,1.51,.1,0,-1.13)
         else:
             c.rotate(.63 if shape==0 else 0)
             rounded(c,-.78,-.78,1.56,1.56,.35)
@@ -164,15 +170,53 @@ class Avatar(Gtk.DrawingArea):
         if accessory==2:
             c.set_source_rgb(.9,.85,1);c.set_line_width(.09);c.move_to(0,-.86);c.line_to(0,-1.23);c.stroke()
             c.set_source_rgb(1,.79,.32);c.arc(0,-1.25,.13,0,2*math.pi);c.fill()
+        def oval(x,y,rx,ry,col,angle=0):
+            c.save();c.translate(x,y);c.rotate(angle);c.scale(rx,ry)
+            c.arc(0,0,1,0,math.tau);c.set_source_rgb(*col);c.fill();c.restore()
+        gold=(1,.76,.14);white=(1,.98,1);pink=(1,.26,.49)
+        if accessory==4:
+            c.set_source_rgb(*gold)
+            for x,y in [(-.42,-.75),(-.58,-1.23),(-.22,-.97),(0,-1.32),(.22,-.97),(.58,-1.23),(.42,-.75)]:c.line_to(x,y)
+            c.close_path();c.fill()
+        elif accessory==5:
+            for k in (-1,1):oval(.39+k*.21,-.78,.22,.18,pink,k*.4)
+            oval(.39,-.78,.1,.1,white)
+        elif accessory==6:
+            for k in (-1,1):oval(k*.18,-1.,.28,.116,(.36,.9,.23),-k*.48)
+        elif accessory==7:
+            c.save();c.translate(0,-1.21);c.scale(1,.25);c.arc(0,0,.61,0,math.tau);c.set_source_rgb(*gold);c.set_line_width(.14);c.stroke();c.restore()
+        elif accessory==8:
+            oval(0,-.8,.76,.39,(.14,.42,.99));oval(.13,-.54,.78,.11,(.25,.62,1))
+        elif accessory==9:
+            for k in (-1,1):
+                oval(k*.37,-.98,.16,.51,white,k*.24);oval(k*.37,-1.04,.085,.31,pink,k*.24)
+        elif accessory==10:
+            for i in range(6):oval(-.57+.20*math.cos(math.tau*i/6),-.61+.20*math.sin(math.tau*i/6),.14,.13,white)
+            oval(-.57,-.61,.14,.14,gold)
         blink=max(.10,min(1,abs((t%4.5)-4.25)*8))
         for x in (-.34,.34):
             c.save();c.translate(x,.01);c.scale(1,blink)
             rounded(c,-.20,-.31,.40,.62,.19);c.set_source_rgb(.08,.06,.12);c.fill()
             c.set_source_rgb(1,1,1)
-            for i in range(8):
-                angle=i*math.pi/4-math.pi/2;ra=.15 if i%2==0 else .06
-                (c.move_to if i==0 else c.line_to)(math.cos(angle)*ra-.022,math.sin(angle)*ra-.08)
-            c.close_path();c.fill();c.arc(.085,.12,.046,0,2*math.pi);c.fill();c.restore()
+            kind=int(self.prefs["eyes"])
+            if kind==0:
+                for i in range(8):
+                    angle=i*math.pi/4-math.pi/2;ra=.15 if i%2==0 else .06
+                    (c.move_to if i==0 else c.line_to)(math.cos(angle)*ra-.022,math.sin(angle)*ra-.08)
+                c.close_path();c.fill();c.arc(.085,.12,.046,0,2*math.pi);c.fill()
+            elif kind==1:
+                oval(-.03,-.07,.113,.113,white);oval(.05,.12,.046,.046,white)
+            elif kind==2:
+                c.set_source_rgb(1,.54,.70);c.move_to(0,.15)
+                c.curve_to(-.30,-.04,-.10,-.23,0,-.10);c.curve_to(.10,-.23,.30,-.04,0,.15);c.fill()
+            elif kind==3:
+                c.set_line_width(.07)
+                for k in [-1,1]:c.move_to(-.12,k*.12);c.line_to(.12,-k*.12);c.stroke()
+            elif kind==4:
+                for u,v in [(0,-.18),(.13,0),(0,.18),(-.13,0)]:c.line_to(u,v)
+                c.close_path();c.fill()
+            else:c.arc(0,.06,.12,math.pi,math.tau);c.set_line_width(.065);c.stroke()
+            c.restore()
         return True
 
 class Wizard:
@@ -212,7 +256,7 @@ class Wizard:
         row=Gtk.Box(spacing=22);self.add(row,True)
         self.avatar=Avatar(self.prefs);row.pack_start(self.avatar,True,True,0)
         fields=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=10);row.pack_start(fields,False,False,0)
-        for key,title,values in [("shape","Форма",SHAPES),("palette","Цвет",PALETTES),("accessory","Аксессуар",ACCESSORIES),("menu_color","Цвет меню",MENU_COLORS)]:
+        for key,title,values in [("shape","Форма",SHAPES),("eyes","Глаза",EYES),("palette","Цвет",PALETTES),("accessory","Аксессуар",ACCESSORIES),("menu_color","Цвет меню",MENU_COLORS)]:
             fields.pack_start(label(title,"hint"),False,False,0);combo=Gtk.ComboBoxText()
             for v in values:combo.append_text(v)
             combo.set_active(int(self.prefs[key]));combo.connect("changed",lambda w,k=key:self.change(k,str(w.get_active())))

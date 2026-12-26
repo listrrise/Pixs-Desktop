@@ -12,9 +12,18 @@ const visible=e=>!!e&&e.getClientRects().length>0;
 const messages=role=>Array.from(document.querySelectorAll('[data-message-author-role="'+role+'"]'));
 const textOf=e=>(e?.innerText||"").trim();
 const normalized=s=>s.replace(/\s+/g," ").trim();
-const composer=()=>document.querySelector("#prompt-textarea");
-const sendButton=()=>document.querySelector('button[data-testid="send-button"],button#composer-submit-button[aria-label="Send prompt"],button#composer-submit-button[aria-label="Отправить запрос"],button[aria-label="Send message"],button[aria-label="Отправить сообщение"]');
-const generating=()=>!!document.querySelector('button[data-testid="stop-button"],button[aria-label="Stop generating"],button[aria-label="Остановить генерацию"]');
+const composer=()=>Array.from(document.querySelectorAll('#prompt-textarea, [contenteditable="true"][data-testid="composer-text-input"]')).find(visible);
+function sendButton(){
+  const box=composer();if(!box)return null;
+  const root=box.closest("form")||document;
+  return Array.from(root.querySelectorAll('button[data-testid="send-button"], button#composer-submit-button, button[type="submit"],button[aria-label]')).find(el=>{
+    if(!visible(el)||el.disabled||el.getAttribute("aria-disabled")==="true")return false;
+    return el.dataset.testid==="send-button"||
+      (/^(send|отправить)( (message|prompt|сообщение|запрос))?([ (].*enter.*)?$/i.test((el.getAttribute("aria-label")||"").trim())
+      &&(root!==document||el.id==="composer-submit-button"));
+  });
+}
+const generating=()=>Array.from(document.querySelectorAll('button[data-testid="stop-button"],button[aria-label="Stop generating"],button[aria-label="Остановить генерацию"],button[aria-label="Остановить ответ"]')).some(visible);
 function speak(text,valid){
   return new Promise(resolve=>{
     if(!("speechSynthesis" in window)){resolve(false);return;}
@@ -43,9 +52,16 @@ async function ask(msg){
     if(box instanceof HTMLTextAreaElement){
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(box,question);
       box.dispatchEvent(new Event("input",{bubbles:true}));
-    }else if(!document.execCommand("insertText",false,question))throw Error("Не удалось вставить фразу");
+    }else{
+      if(!box.isContentEditable||document.activeElement!==box)throw Error("Нет фокуса в поле ChatGPT");
+      const selection=window.getSelection(), range=document.createRange();
+      range.selectNodeContents(box);range.collapse(false);
+      selection.removeAllRanges();selection.addRange(range);
+      document.execCommand("insertText",false,question);
+      if(!textOf(box))throw Error("Не удалось вставить фразу. Черновик остался в Pixs.");
+    }
     let current,button;
-    for(let i=0;i<30&&valid();i++){
+    for(let i=0;i<40&&valid();i++){
       await sleep(100);current=composer();button=sendButton();
       if(visible(button)&&!button.disabled&&normalized(textOf(current)||current?.value||"")===normalized(question))break;
     }
@@ -62,13 +78,14 @@ async function ask(msg){
     output(msg.id,"sent");notice("Пикс · ChatGPT отвечает…");
     // Match only the new assistant message after the exact submitted user turn.
     let last="",stable=0,chatPath=location.pathname;
+    if(chatPath!==before && !(before==="/"&&chatPath.startsWith("/c/")))throw Error("Сменился чат. Озвучивание отменено.");
     for(let i=0;i<600&&valid();i++){
       if(chatPath==="/"&&location.pathname.startsWith("/c/"))chatPath=location.pathname;
       if(location.pathname!==chatPath)throw Error("Вкладка переключилась на другой чат");
       const currentUsers=messages("user"),currentAssistants=messages("assistant");
       if(currentUsers.length!==users+1||normalized(textOf(currentUsers.at(-1)))!==normalized(question))throw Error("Появилось другое сообщение; озвучивание отменено");
       user=currentUsers.at(-1);
-      const candidate=currentAssistants.length===assistants+1&&user.compareDocumentPosition(currentAssistants.at(-1))&Node.DOCUMENT_POSITION_FOLLOWING?currentAssistants.at(-1):null;
+      const candidate=currentAssistants.length>assistants&&(user.compareDocumentPosition(currentAssistants.at(-1))&Node.DOCUMENT_POSITION_FOLLOWING)?currentAssistants.at(-1):null;
       const value=textOf(candidate);
       if(value&&value===last&&!generating())stable++;else stable=0;
       last=value;
@@ -90,8 +107,30 @@ async function ask(msg){
   finally{busy=false;}
 }
 api.runtime.onMessage.addListener((msg,sender,sendResponse)=>{
+  if(msg.op==="available"){sendResponse({ok:location.pathname===msg.path&&visible(composer())});return false;}
+  if(["connect","ask"].includes(msg.op)&&msg.path!==undefined&&location.pathname!==msg.path){
+    sendResponse({ok:false,message:"Выбран другой чат"});return false;
+  }
   if(msg.op==="connect"){connected=true;generation++;notice("Пикс подключён · скажи «Пикс, …»");sendResponse({ok:true});return false;}
   if(msg.op==="disconnect"){connected=false;generation++;if("speechSynthesis" in window)speechSynthesis.cancel();document.getElementById("pixs-voice-status")?.remove();return;}
   if(msg.op==="notice"){notice(msg.text);return;}
   if(msg.op==="ask"){if(!connected||busy){sendResponse({ok:false,message:"Вкладка не подключена или занята"});return false;}sendResponse({ok:true});void ask(msg);return false;}
 });
+
+// Heartbeat also wakes an idle MV3 worker. Never send text on a reconnect.
+let lastPath=location.pathname;
+function presence(){
+  try{
+    const path=location.pathname;
+    if(path!==lastPath){
+      api.runtime.sendMessage({op:"moved",path,submitted:busy}).catch(()=>{});
+      lastPath=path;
+    }
+    if(!connected&&visible(composer()))api.runtime.sendMessage({op:"presence",path}).catch(()=>{});
+  }catch{}
+}
+if(typeof setInterval==="function"){
+  presence();setInterval(presence,4000);
+  window.addEventListener("pageshow",presence);
+  document.addEventListener("visibilitychange",presence);
+}

@@ -55,40 +55,69 @@ class Link:
         os.chmod(self.path,0o600);self.server.listen(1);self.server.settimeout(.2)
         self.thread=threading.Thread(target=self.run,daemon=True);self.thread.start()
 
+    def _restore(self):
+        if self.phase=="ask" and getattr(self,"recover",""):
+            self.emit("TEXT",self.recover)
+        self.recover=""
+        self.manual=""
+
     def busy(self):
         with self.lock:
             if self.pending and time.monotonic()>self.deadline:
-                self.pending=None;self.cooldown=time.monotonic()+2
-                self.emit("NOTICE","Ожидание ответа ChatGPT истекло")
+                self._restore()
+                self.pending=None;self.cooldown=time.monotonic()+1
+                self.emit("NOTICE","Нет подтверждения от ChatGPT. Проверь чат перед повтором.")
             return bool(self.pending) or time.monotonic()<self.cooldown
+
+    def speaking(self):
+        self.busy()
+        with self.lock:
+            return (bool(self.pending) and self.phase in ("reply","speaking")) or time.monotonic()<self.cooldown
 
     def mode(self,auto):
         with self.lock:
+            self.armed=0.
             self.auto=bool(auto and self.client)
             self.emit("MODE","auto" if self.auto else "wake")
             self.emit("NOTICE","Автоотправка включена: любая фраза отправляется" if self.auto else ("Скажи «Пикс, …»" if self.client else "Подключи вкладку ChatGPT через расширение Pixs"))
 
-    def request(self,text,manual=False):
+    def route(self):
+        # A phrase belongs to the tab and opt-in mode at speech onset.
         with self.lock:
+            return self.client,self.auto,bool(self.pending)
+
+    def request(self,text,manual=False,route=None):
+        with self.lock:
+            if route is not None and (route[0] is not self.client or route[1]!=self.auto or route[2]):
+                self.emit("NOTICE","Чат сменился или был занят. Фраза в черновике.")
+                return False
             prompt=text.strip() if manual else wake(text)
             if not manual and self.auto and prompt is None:prompt=text.strip()
             if not self.client:
                 self.emit("NOTICE","ChatGPT не подключён. Текст в черновике")
                 return False
+            if prompt is None and not manual and time.monotonic()<getattr(self,"armed",0.):
+                prompt=text.strip()
+            self.armed=0.
             if prompt is None:
                 self.emit("NOTICE","Черновик: скажи «Пикс, …» или нажми «Отправить»")
                 return False
             if not prompt:
-                self.emit("NOTICE","Скажи: Пикс, и свою просьбу");return True
+                if not manual and not self.pending:
+                    self.armed=time.monotonic()+6
+                    self.emit("NOTICE","Слушаю просьбу ещё 6 секунд…")
+                return True
             if self.pending or time.monotonic()<self.cooldown:
-                self.emit("NOTICE","Подожди ответа ChatGPT")
+                self.emit("NOTICE","Чат занят. Новая фраза осталась в черновике.")
                 return False
             ident=secrets.token_hex(12)
             try:self.client.sendall(encode({"op":"ask","id":ident,"text":prompt[:600]}))
             except OSError:
                 self.emit("NOTICE","Связь с вкладкой потеряна. Черновик сохранён")
                 return False
-            self.pending=ident;self.phase="ask";self.deadline=time.monotonic()+240
+            self.pending=ident;self.phase="ask";self.deadline=time.monotonic()+25
+            self.recover="" if manual else prompt
+            self.manual=prompt if manual else ""
             self.emit("NOTICE","Отправляю в ChatGPT…")
             return True
 
@@ -97,7 +126,9 @@ class Link:
             if not self.pending or obj.get("id")!=self.pending:return
             op=obj.get("op")
             if op=="sent" and self.phase=="ask":
-                self.phase="sent"
+                self.phase="sent";self.deadline=time.monotonic()+240
+                if self.manual:self.emit("SENT",self.manual)
+                self.recover=self.manual=""
                 self.emit("NOTICE","ChatGPT отвечает…")
             elif op=="reply" and self.phase=="sent":
                 text=obj.get("text")
@@ -111,7 +142,8 @@ class Link:
                     ident=self.pending;self.phase="speaking"
                     threading.Thread(target=self.speak,args=(ident,text),daemon=True).start()
             elif op=="error" or (op=="finished" and self.phase=="reply"):
-                self.pending=None;self.cooldown=time.monotonic()+2
+                self._restore()
+                self.pending=None;self.cooldown=time.monotonic()+(0 if op=="error" else 1)
                 status=obj.get("message","")
                 self.emit("NOTICE",status[:180] if isinstance(status,str) and status else "Слушаю…")
 
@@ -148,7 +180,7 @@ class Link:
                 if uid!=os.getuid():conn.close();continue
             except OSError:conn.close();continue
             with self.lock:
-                self.client=conn;self.auto=False
+                self.client=conn;self.auto=False;self.armed=0.;self.cooldown=0.
             try:conn.sendall(encode({"op":"connected"}))
             except OSError:
                 with self.lock:self.client=None
@@ -171,7 +203,8 @@ class Link:
             except (OSError,ValueError):pass
             finally:
                 with self.lock:
-                    self.client=None;self.pending=None;self.auto=False;self.cooldown=time.monotonic()+2
+                    self._restore()
+                    self.client=None;self.pending=None;self.auto=False;self.armed=0.;self.cooldown=0.
                 conn.close()
                 if not self.stop.is_set():
                     self.emit("LINK","off");self.emit("MODE","wake");self.emit("NOTICE","Вкладка отключена. Диктовка работает.")

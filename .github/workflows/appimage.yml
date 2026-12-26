@@ -14,13 +14,14 @@ jobs:
       - name: Native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y rustc cargo pkg-config libgtk-3-dev libgtk-layer-shell-dev libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev python3-pil python3-gi curl cmake g++
+          sudo apt-get install -y rustc cargo pkg-config libgtk-3-dev libgtk-layer-shell-dev libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev python3-pil python3-gi curl cmake g++ libegl1-mesa-dev libgles2-mesa-dev
       - name: Validate source
         run: |
           cargo test --offline --locked
+          node test_browser.cjs
           /usr/bin/python3 bridge.py --self-test
           /usr/bin/python3 -m py_compile bridge.py kde_portal.py wizard.py local_ai.py wallpaper.py voice.py voice_chat.py voice_native.py voice_browser_setup.py
-          /usr/bin/python3 -m unittest -v test_local_ai.py test_voice.py test_voice_chat.py
+          /usr/bin/python3 -m unittest -v test_local_ai.py test_voice.py test_voice_gpu.py test_voice_chat.py
       - name: Download official AppImage packaging tool
         run: |
           mkdir -p "$RUNNER_TEMP/pixs-bin"
@@ -39,7 +40,7 @@ jobs:
   release:
     name: Publish preview to GitHub Releases
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish Pixs Desktop 1.4.9 Preview AppImage'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish Pixs Desktop 1.10.0 Preview AppImage'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -53,11 +54,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          asset=release/Pixs-Desktop-1.4.9-x86_64.AppImage
+          asset=release/Pixs-Desktop-1.10.0-x86_64.AppImage
           test -s "$asset"
-          gh release create v1.4.9-preview "$asset" \
+          gh release create v1.10.0-preview "$asset" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --prerelease \
-            --title "Pixs Desktop 1.4.9 Preview" \
-            --notes "Исправление голосовой отправки: подтверждённое подключение вкладки, ручная отправка черновика и отдельная автоотправка без обращения. Для запуска AppImage необходимы системные зависимости из README. Реальная работа Wayland и KDE требует проверки."
+            --title "Pixs Desktop 1.10.0 Preview" \
+            --notes "Pixs Desktop для KDE Plasma Wayland. Автоподключение к выбранному чату, Whisper Small для диктовки и звуковые эффекты с отдельной громкостью. После обновления перезагрузите расширение Pixs Voice и выберите диалог. Системные зависимости перечислены в README."
