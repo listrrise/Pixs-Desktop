@@ -9,6 +9,53 @@ from unittest.mock import patch,Mock
 import voice_chat
 
 class TestVoiceChat(unittest.TestCase):
+    def test_native_wait_and_reconnect(self):
+        import voice_native
+        first,second=Mock(),Mock()
+        first.connect.side_effect=FileNotFoundError
+        second.makefile.return_value=[b'{"op":"connected"}\n']
+        with patch.object(voice_native,"socket_path",return_value="/test/voice.sock"), \
+                patch.object(voice_native.socket,"socket",side_effect=[first,second]), \
+                patch.object(voice_native.select,"select",return_value=([],[],[])), \
+                patch.object(voice_native.threading,"Thread"), patch.object(voice_native,"send") as send:
+            voice_native.main()
+            first.close.assert_called_once()
+            second.connect.assert_called_once_with("/test/voice.sock")
+            send.assert_called_once_with({"op":"connected"})
+            second.close.assert_called_once()
+    def test_native_messaging_roundtrip(self):
+        import subprocess,sys,struct,select
+        from pathlib import Path
+        stop=threading.Event()
+        events=[]
+        with tempfile.TemporaryDirectory() as runtime,patch.dict(os.environ,{"XDG_RUNTIME_DIR":runtime}):
+            try:link=voice_chat.Link(stop,lambda *args:events.append(args))
+            except PermissionError:self.skipTest("Unix sockets disabled in this sandbox")
+            try:
+                with subprocess.Popen([sys.executable,str(Path(__file__).with_name("voice_native.py"))],
+                                      stdin=subprocess.PIPE,stdout=subprocess.PIPE,bufsize=0) as proc:
+                    def frame():
+                        self.assertTrue(select.select([proc.stdout],[],[],4)[0])
+                        size=struct.unpack("<I",proc.stdout.read(4))[0]
+                        return json.loads(proc.stdout.read(size))
+                    try:
+                        self.assertEqual(frame()["op"],"connected")
+                        self.assertTrue(link.request("Пикс, тест"))
+                        msg=frame()
+                        self.assertEqual(msg["text"],"тест")
+                        for op in ["sent","reply","finished"]:
+                            payload=json.dumps({"op":op,"id":msg["id"],"text":"Привет"}).encode()
+                            proc.stdin.write(struct.pack("<I",len(payload))+payload)
+                        for _ in range(150):
+                            if ("ANSWER","Привет") in events:break
+                            time.sleep(.01)
+                        self.assertIn(("ANSWER","Привет"),events)
+                    finally:
+                        proc.stdin.close()
+                        try:proc.wait(timeout=3)
+                        except subprocess.TimeoutExpired:proc.kill();raise
+            finally:stop.set();link.close()
+
     def test_wake(self):
         for phrase in ("Пикс, открой браузер","эй, Пикс: открой браузер","PIX, открой браузер"):
             self.assertEqual(voice_chat.wake(phrase),"открой браузер")

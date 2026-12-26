@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pixs 1.10.0. Local speech recognition and optional ChatGPT integration."""
+"""Pixs 1.10.1. Local speech recognition and optional ChatGPT integration."""
 import voice_gpu
 import array
 import collections
@@ -114,7 +114,7 @@ def prepare_model(stop,progress):
     download(MODEL_URL,target,MODEL_SHA,"sha1",510*1024*1024,stop,progress,"Модель")
 
 # Setup uses synthetic audio, without opening the microphone.
-VERSION = "1.10.0"
+VERSION = "1.10.1"
 SOURCE_TAG = "v1.8.4"
 SOURCE_COMMIT = "9386f239401074690479731c1e41683fbbeac557"
 

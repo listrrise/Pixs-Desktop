@@ -8,8 +8,7 @@ import select
 import struct
 import sys
 import threading
-from voice_chat import socket
-import select_path,encode,LIMIT
+from voice_chat import socket_path,encode,LIMIT
 
 def send(obj):
     data=json.dumps(obj,ensure_ascii=False).encode()

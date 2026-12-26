@@ -7,10 +7,10 @@
 Pixs Desktop объединяет анимированный настольный виджет и интерфейс взаимодействия с AI-ассистентом. Приложение отображает состояние выполняемых задач, реагирует на действия и позволяет управлять рабочим столом через ограниченный интерфейс SentinelX или локальные модели Ollama или llama.cpp.
 
 [![Build AppImage](https://github.com/listrrise/Pixs-Desktop/actions/workflows/appimage.yml/badge.svg)](https://github.com/listrrise/Pixs-Desktop/actions/workflows/appimage.yml)
-![Version](https://img.shields.io/badge/version-1.10.0--preview-8957e5)
+![Version](https://img.shields.io/badge/version-1.10.1--preview-8957e5)
 ![Platform](https://img.shields.io/badge/platform-Linux%20%2F%20Wayland-1793d1)
 
-[Скачать AppImage](https://github.com/listrrise/Pixs-Desktop/releases/tag/v1.10.0-preview) · [Установка](#установка) · [Совместимость](#совместимость) · [Команды](#команды)
+[Скачать AppImage](https://github.com/listrrise/Pixs-Desktop/releases/tag/v1.10.1-preview) · [Установка](#установка) · [Совместимость](#совместимость) · [Команды](#команды)
 
 ## Возможности
 
@@ -31,7 +31,7 @@ Pixs Desktop объединяет анимированный настольны�
 | KDE Plasma (Wayland) | Экспериментальный режим | XDG RemoteDesktop / ScreenCast, PipeWire |
 | X11 | Не поддерживается | — |
 
-**Текущая версия — 1.10.0 Preview.** Rust и Python проходят автоматические тесты, Сборка проверяется через GitHub Actions. Полноценное тестирование KDE на реальном рабочем столе ещё требуется.
+**Текущая версия — 1.10.1 Preview.** Rust и Python проходят автоматические тесты, Сборка проверяется через GitHub Actions. Полноценное тестирование KDE на реальном рабочем столе ещё требуется.
 
 На Hyprland текущая реализация рассчитана на один монитор HDMI-A-1, 1920×1080, масштаб 100%, без поворота, с координатами (0,0). В KDE поддерживается один монитор; координаты и изображение нормализуются к 1920×1080. При другом соотношении сторон изображение может быть искажено. Слежение за пользовательским курсором доступно только на Hyprland; ввод Unicode в KDE зависит от KWin.
 
@@ -39,12 +39,12 @@ Pixs Desktop объединяет анимированный настольны�
 
 ### Вариант 1. AppImage
 
-1. Открыть [GitHub Releases](https://github.com/listrrise/Pixs-Desktop/releases/tag/v1.10.0-preview) и скачать файл **Pixs-Desktop-1.10.0-x86_64.AppImage** в разделе Assets.
+1. Открыть [GitHub Releases](https://github.com/listrrise/Pixs-Desktop/releases/tag/v1.10.1-preview) и скачать файл **Pixs-Desktop-1.10.1-x86_64.AppImage** в разделе Assets.
 2. Сделать файл исполняемым и запустить:
 
    ```bash
-   chmod +x Pixs-Desktop-1.10.0-x86_64.AppImage
-   ./Pixs-Desktop-1.10.0-x86_64.AppImage --voice-browser
+   chmod +x Pixs-Desktop-1.10.1-x86_64.AppImage
+   ./Pixs-Desktop-1.10.1-x86_64.AppImage --voice-browser
    ```
 
 AppImage содержит приложение и готовый Rust-бинарник, но использует системные библиотеки EGL, GLES, GTK3, gtk-layer-shell, Python GI/Pillow и зависимости выбранной среды. Компилятор Rust для AppImage не требуется.

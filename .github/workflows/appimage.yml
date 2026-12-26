@@ -40,7 +40,7 @@ jobs:
   release:
     name: Publish preview to GitHub Releases
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish Pixs Desktop 1.10.0 Preview AppImage'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish Pixs Desktop 1.10.1 Preview AppImage'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -54,11 +54,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          asset=release/Pixs-Desktop-1.10.0-x86_64.AppImage
+          asset=release/Pixs-Desktop-1.10.1-x86_64.AppImage
           test -s "$asset"
-          gh release create v1.10.0-preview "$asset" \
+          gh release create v1.10.1-preview "$asset" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --prerelease \
-            --title "Pixs Desktop 1.10.0 Preview" \
-            --notes "Pixs Desktop для KDE Plasma Wayland. Автоподключение к выбранному чату, Whisper Small для диктовки и звуковые эффекты с отдельной громкостью. После обновления перезагрузите расширение Pixs Voice и выберите диалог. Системные зависимости перечислены в README."
+            --title "Pixs Desktop 1.10.1 Preview" \
+            --notes "Pixs Desktop для KDE Plasma Wayland. Исправлен запуск браузерного моста Pixs Voice. Автоподключение к выбранному чату, Whisper Small для диктовки и звуковые эффекты с отдельной громкостью. После обновления перезагрузите расширение Pixs Voice и выберите диалог. Системные зависимости перечислены в README."
+      - name: Point earlier preview users to the fixed native bridge
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          repo="$GITHUB_REPOSITORY"
+          old=v1.10.0-preview
+          if [[ "$(gh release view "$old" --repo "$repo" --json targetCommitish --jq .targetCommitish)" == "65aa8ac97f33ddbbe54bed71515273707f7d3361" ]]; then
+            gh release edit "$old" --repo "$repo" --notes "В этой версии не запускается браузерный мост Pixs Voice. Установите [исправленную версию 1.10.1](https://github.com/listrrise/Pixs-Desktop/releases/tag/v1.10.1-preview)."
+          fi
